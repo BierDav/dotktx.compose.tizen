@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using hello;
 using Tizen.NUI;
 using Tizen.NUI.BaseComponents;
+using Timer = Tizen.NUI.Timer;
 
 namespace HelloTv;
 
