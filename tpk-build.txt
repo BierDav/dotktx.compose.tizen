@@ -1,0 +1,14 @@
+  Determining projects to restore...
+  Restored /home/runner/work/dotktx.compose.tizen/dotktx.compose.tizen/samples/kotlin-hello/HelloTv/HelloTv.csproj (in 79 ms).
+/home/runner/work/dotktx.compose.tizen/dotktx.compose.tizen/samples/kotlin-hello/HelloTv/Program.cs(67,22): warning CS0618: 'Window.Instance' is obsolete: 'This has been deprecated in API12, please use Default instead' [/home/runner/work/dotktx.compose.tizen/dotktx.compose.tizen/samples/kotlin-hello/HelloTv/HelloTv.csproj]
+  HelloTv -> /home/runner/work/dotktx.compose.tizen/dotktx.compose.tizen/samples/kotlin-hello/HelloTv/bin/Release/net8.0-tizen/HelloTv.dll
+  HelloTv is signed with Default Certificates!
+  HelloTv -> /home/runner/work/dotktx.compose.tizen/dotktx.compose.tizen/samples/kotlin-hello/HelloTv/bin/Release/net8.0-tizen/org.bierdav.kotlinhello-1.0.0.tpk
+
+Build succeeded.
+
+/home/runner/work/dotktx.compose.tizen/dotktx.compose.tizen/samples/kotlin-hello/HelloTv/Program.cs(67,22): warning CS0618: 'Window.Instance' is obsolete: 'This has been deprecated in API12, please use Default instead' [/home/runner/work/dotktx.compose.tizen/dotktx.compose.tizen/samples/kotlin-hello/HelloTv/HelloTv.csproj]
+    1 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:03.63
