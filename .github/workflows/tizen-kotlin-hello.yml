@@ -52,7 +52,11 @@ jobs:
           ls -la out/net10
           REF=$(ls -d "$DOTNET_ROOT"/packs/Microsoft.NETCore.App.Ref/8.*/ref/net8.0 | sort -V | tail -1)
           echo "net8 ref pack: $REF"
-          dotnet run -c Release --project samples/kotlin-hello/Net8Retarget -- out/net10 "$REF" out/net8 out/net8-report.md
+          # Plain retarget first: what .NET 8 lacks.
+          dotnet run -c Release --project samples/kotlin-hello/Net8Retarget -- out/net10 "$REF" out/net8-plain out/net8-plain-report.md
+          # Then with DotKt.Net8Shim filling those gaps: this is what the harness and the TPK use.
+          dotnet build -c Release samples/kotlin-hello/Net8Shim -o out/shim
+          dotnet run -c Release --project samples/kotlin-hello/Net8Retarget -- out/net10 "$REF" out/net8 out/net8-report.md out/shim/DotKt.Net8Shim.dll
       - uses: actions/upload-artifact@v4
         with:
           name: kotlin-net8
@@ -95,7 +99,8 @@ jobs:
             echo
             cat out/option-a.txt || true
             echo
-            cat out/net8-report.md || true
+            echo "### Plain retarget"; cat out/net8-plain-report.md || true
+            echo "### Retarget + DotKt.Net8Shim"; cat out/net8-report.md || true
             for f in out/run-*.txt; do echo; echo "### $f"; echo '```'; tail -60 "$f"; echo '```'; done
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

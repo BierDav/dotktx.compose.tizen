@@ -1,22 +1,27 @@
 // Retargets DotKt's net10.0 assemblies to .NET 8 and lists what they use that .NET 8 lacks.
 //
-//   Net8Retarget <in-dir> <net8-ref-dir> <out-dir> <report.md>
+//   Net8Retarget <in-dir> <net8-ref-dir> <out-dir> <report.md> [DotKt.Net8Shim.dll]
 //
 // For every .dll in <in-dir>: references to framework assemblies (those present in <net8-ref-dir>, the
 // Microsoft.NETCore.App.Ref 8.0 ref folder) with a newer version are lowered to the .NET 8 version, the
 // TargetFrameworkAttribute is rewritten, and every type and member reference is resolved against the
 // .NET 8 reference assemblies. Unresolved ones are what would throw TypeLoadException/MissingMethodException
 // on a .NET 8 runtime. The rewritten assemblies go to <out-dir>, the findings to <report.md>.
+// With a shim assembly, the .NET 9+ APIs it implements are redirected to it before the check.
 using System.Text;
 using Mono.Cecil;
 
-if (args.Length != 4)
+if (args.Length is not (4 or 5))
 {
-    Console.Error.WriteLine("usage: Net8Retarget <in-dir> <net8-ref-dir> <out-dir> <report.md>");
+    Console.Error.WriteLine("usage: Net8Retarget <in-dir> <net8-ref-dir> <out-dir> <report.md> [DotKt.Net8Shim.dll]");
     return 2;
 }
 var (inDir, refDir, outDir, reportPath) = (args[0], args[1], args[2], args[3]);
 Directory.CreateDirectory(outDir);
+var shim = args.Length == 5 ? AssemblyDefinition.ReadAssembly(args[4]) : null;
+var shimTypes = shim?.MainModule.Types.Where(t => t.IsPublic && t.Namespace.StartsWith("System")).ToDictionary(t => t.FullName) ?? new();
+var shimMethods = shim?.MainModule.GetType("DotKt.Net8Shim.Shims")?.Methods.ToDictionary(m => m.Name) ?? new();
+var redirected = new List<string>();
 
 var framework = Directory.GetFiles(refDir, "*.dll")
     .Select(p => AssemblyDefinition.ReadAssembly(p).Name)
@@ -40,6 +45,44 @@ foreach (var path in Directory.GetFiles(inDir, "*.dll").OrderBy(p => p))
             }
         }
     }
+    if (shim != null)
+    {
+        foreach (var module in asm.Modules)
+        {
+            // Types: same full name, now defined in the shim assembly.
+            AssemblyNameReference? shimRef = null;
+            foreach (var tr in module.GetTypeReferences())
+            {
+                if (tr.Scope is AssemblyNameReference scope && framework.ContainsKey(scope.Name) && shimTypes.ContainsKey(tr.FullName))
+                {
+                    if (shimRef == null)
+                    {
+                        shimRef = module.AssemblyReferences.FirstOrDefault(r => r.Name == shim.Name.Name);
+                        if (shimRef == null) { shimRef = new AssemblyNameReference(shim.Name.Name, shim.Name.Version); module.AssemblyReferences.Add(shimRef); }
+                    }
+                    tr.Scope = shimRef;
+                    redirected.Add($"{Path.GetFileName(path)}: type {tr.FullName}");
+                }
+            }
+            // Members: calls to missing framework members become calls to static shim methods.
+            foreach (var type in module.GetTypes())
+            foreach (var method in type.Methods.Where(m => m.HasBody))
+            foreach (var ins in method.Body.Instructions)
+            {
+                if (ins.Operand is not MethodReference mr || mr.DeclaringType.Scope is not AssemblyNameReference ds || !framework.ContainsKey(ds.Name)) continue;
+                var key = mr.DeclaringType.FullName switch
+                {
+                    "System.Array" when mr.Name == "CreateInstanceFromArrayType" => "CreateInstanceFromArrayType",
+                    "System.Delegate" when mr.Name == "get_HasSingleTarget" => "Delegate_get_HasSingleTarget",
+                    _ => null,
+                };
+                if (key == null || !shimMethods.TryGetValue(key, out var target)) continue;
+                ins.OpCode = Mono.Cecil.Cil.OpCodes.Call;
+                ins.Operand = module.ImportReference(target);
+                redirected.Add($"{Path.GetFileName(path)}: {mr.DeclaringType.Name}.{mr.Name} in {type.Name}.{method.Name}");
+            }
+        }
+    }
     foreach (var attr in asm.CustomAttributes.Where(a => a.AttributeType.FullName == "System.Runtime.Versioning.TargetFrameworkAttribute").ToList())
     {
         attr.ConstructorArguments[0] = new CustomAttributeArgument(attr.ConstructorArguments[0].Type, ".NETCoreApp,Version=v8.0");
@@ -47,6 +90,8 @@ foreach (var path in Directory.GetFiles(inDir, "*.dll").OrderBy(p => p))
     }
     asm.Write(Path.Combine(outDir, Path.GetFileName(path)));
 }
+
+if (shim != null) File.Copy(args[4], Path.Combine(outDir, Path.GetFileName(args[4])), true);
 
 // Pass 2: resolve every reference of the rewritten assemblies against .NET 8 + the other out-dir assemblies.
 var resolver = new DefaultAssemblyResolver();
@@ -93,6 +138,13 @@ foreach (var s in stats)
 sb.AppendLine();
 sb.AppendLine($"Framework references lowered to .NET 8: {retargeted.Count} ({string.Join(", ", retargeted.Select(r => r.From).Distinct().OrderBy(x => x))})");
 sb.AppendLine();
+if (shim != null)
+{
+    sb.AppendLine($"Redirected to {shim.Name.Name}: {redirected.Count}");
+    sb.AppendLine();
+    foreach (var r in redirected.Distinct().OrderBy(x => x)) sb.AppendLine($"- {r}");
+    sb.AppendLine();
+}
 sb.AppendLine("## Unresolved references");
 sb.AppendLine();
 if (missing.Count == 0) sb.AppendLine("None: every type and member reference binds on .NET 8.");
