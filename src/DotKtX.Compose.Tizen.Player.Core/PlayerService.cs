@@ -117,8 +117,9 @@ public sealed class PlayerService : IDisposable
     /// <summary>Selects a subtitle track by its platform index; -1 turns subtitles off.</summary>
     public void SelectSubtitleTrack(int index)
     {
+        // The backend clears the showing cue itself (CueChanged), then reports the new track's cues.
         _backend.SelectSubtitle(index);
-        Update(s => Refresh(s) with { Cue = null });
+        Update(Refresh);
     }
 
     public void SetVolume(float volume)

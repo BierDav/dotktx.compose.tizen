@@ -6,7 +6,6 @@
     <DotKtKotcOptions>-Xexpect-actual-classes</DotKtKotcOptions>
   </PropertyGroup>
   <ItemGroup>
-    <KotlinCompile Include="common/**/*.kt;clr/**/*.kt" />
     <DotKtCommon Include="common/**/*.kt" />
   </ItemGroup>
   <ItemGroup>
