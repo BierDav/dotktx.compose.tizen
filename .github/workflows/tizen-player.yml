@@ -1,0 +1,62 @@
+name: tizen-player
+
+on:
+  push:
+    branches: [clr/player]
+  pull_request:
+    paths: ['src/DotKtX.Compose.Tizen.Player*/**', 'samples/PlayerSample/**', 'kotlin/**', '.github/workflows/tizen-player.yml']
+  workflow_dispatch:
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  # The C# player service + TizenFX backend, and a sample TPK that plays HLS on the video plane.
+  tpk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Install the Tizen workload
+        run: |
+          curl -sSL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o workload-install.sh
+          sudo bash workload-install.sh -d "$DOTNET_ROOT"
+          dotnet workload list
+      - name: Build the player library and the sample TPK
+        run: dotnet build samples/PlayerSample/PlayerSample.csproj -c Release
+      - name: Collect the TPK
+        run: |
+          mkdir -p out
+          find samples/PlayerSample/bin -name '*.tpk' -exec cp {} out/ \;
+          for t in out/*.tpk; do echo "== $t"; unzip -l "$t"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-sample-tpk
+          path: out/*.tpk
+
+  # The Kotlin API (DotKt) over the C# service, run against the fake backend.
+  kotlin:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: kotlin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build
+        run: dotnet build player-smoke/PlayerSmoke.ktproj -c Release
+      - name: Run the smoke
+        run: dotnet run --no-build -c Release --project player-smoke/PlayerSmoke.ktproj | tee smoke.txt
+      - name: Check
+        run: grep -q 'player smoke passed' smoke.txt

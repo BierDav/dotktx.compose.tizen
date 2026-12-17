@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest package="org.bierdav.quayplayersample" version="0.1.0" api-version="9" xmlns="http://tizen.org/ns/packages">
+  <profile name="tv-samsung" />
+  <ui-application appid="org.bierdav.quayplayersample" exec="QuayPlayerSample.dll" multiple="false" nodisplay="false" taskmanage="true" type="dotnet-nui" launch_mode="single">
+    <label>Quay player sample</label>
+  </ui-application>
+  <privileges>
+    <privilege>http://tizen.org/privilege/internet</privilege>
+    <privilege>http://tizen.org/privilege/tv.inputdevice</privilege>
+  </privileges>
+</manifest>

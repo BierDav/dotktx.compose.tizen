@@ -1,0 +1,10 @@
+<Project>
+  <!-- The Kotlin half of the player (DotKt). Stops MSBuild's upward search so the C# Tizen props don't apply. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <DotKtXAtomicFUVersion>[0.9.17]</DotKtXAtomicFUVersion>
+    <DotKtXCoroutinesVersion>[0.9.16]</DotKtXCoroutinesVersion>
+  </PropertyGroup>
+</Project>
