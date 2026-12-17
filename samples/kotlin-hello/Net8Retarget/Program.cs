@@ -22,6 +22,8 @@ var shim = args.Length == 5 ? AssemblyDefinition.ReadAssembly(args[4]) : null;
 var shimTypes = shim?.MainModule.Types.Where(t => t.IsPublic && t.Namespace.StartsWith("System")).ToDictionary(t => t.FullName) ?? new();
 var shimMethods = shim?.MainModule.GetType("DotKt.Net8Shim.Shims")?.Methods.ToDictionary(m => m.Name) ?? new();
 var redirected = new List<string>();
+var accessorsRewritten = new List<string>();
+var accessorsSkipped = new List<string>();
 
 var framework = Directory.GetFiles(refDir, "*.dll")
     .Select(p => AssemblyDefinition.ReadAssembly(p).Name)
@@ -82,6 +84,69 @@ foreach (var path in Directory.GetFiles(inDir, "*.dll").OrderBy(p => p))
                 redirected.Add($"{Path.GetFileName(path)}: {mr.DeclaringType.Name}.{mr.Name} in {type.Name}.{method.Name}");
             }
         }
+    }
+    // .NET 8 rejects [UnsafeAccessor] on generic types/methods (generic support came in .NET 9): turn every
+    // accessor into a plain IL body and make its same-module target public.
+    foreach (var module in asm.Modules)
+    foreach (var type in module.GetTypes().ToList())
+    foreach (var m in type.Methods.ToList())
+    {
+        var ua = m.CustomAttributes.FirstOrDefault(a => a.AttributeType.FullName == "System.Runtime.CompilerServices.UnsafeAccessorAttribute");
+        if (ua == null) continue;
+        var kind = Convert.ToInt32(ua.ConstructorArguments[0].Value);
+        var name = ua.Properties.FirstOrDefault(p => p.Name == "Name").Argument.Value as string ?? m.Name;
+        TypeReference owner = kind == 0 ? m.ReturnType : m.Parameters[0].ParameterType;
+        if (owner is ByReferenceType br) owner = br.ElementType;
+        var ownerDef = owner.Resolve();
+        if (ownerDef == null || ownerDef.Module != module) { accessorsSkipped.Add($"{Path.GetFileName(path)}: {type.Name}.{m.Name} (target outside module)"); continue; }
+        for (var t = ownerDef; t != null; t = t.DeclaringType)
+            if (t.IsNested && !t.IsNestedPublic) t.Attributes = (t.Attributes & ~TypeAttributes.VisibilityMask) | TypeAttributes.NestedPublic;
+            else if (!t.IsNested && !t.IsPublic) t.Attributes = (t.Attributes & ~TypeAttributes.VisibilityMask) | TypeAttributes.Public;
+        var body = new Mono.Cecil.Cil.MethodBody(m);
+        var il = body.GetILProcessor();
+        var argc = m.Parameters.Count;
+        MemberReference? target = null;
+        if (kind is 3 or 4)
+        {
+            var f = ownerDef.Fields.FirstOrDefault(x => x.Name == name);
+            if (f != null)
+            {
+                f.Attributes = (f.Attributes & ~FieldAttributes.FieldAccessMask) | FieldAttributes.Public;
+                if (f.IsInitOnly) f.IsInitOnly = false; // ref access to a readonly field is unverifiable but allowed
+                var fr = new FieldReference(f.Name, f.FieldType, owner) { };
+                var imported = module.ImportReference(owner is GenericInstanceType ? fr : (FieldReference)f);
+                if (kind == 3) { il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg_0); il.Emit(Mono.Cecil.Cil.OpCodes.Ldflda, imported); }
+                else il.Emit(Mono.Cecil.Cil.OpCodes.Ldsflda, imported);
+                target = f;
+            }
+        }
+        else
+        {
+            var wantParams = kind switch { 0 => argc, 1 or 2 => argc - 1, _ => -1 };
+            var md = ownerDef.Methods.FirstOrDefault(x => (kind == 0 ? x.IsConstructor && !x.IsStatic : x.Name == name && x.IsStatic == (kind == 2)) && x.Parameters.Count == wantParams);
+            if (md != null)
+            {
+                md.Attributes = (md.Attributes & ~MethodAttributes.MemberAccessMask) | MethodAttributes.Public;
+                MethodReference mr = md;
+                if (owner is GenericInstanceType git)
+                {
+                    mr = new MethodReference(md.Name, md.ReturnType, git) { HasThis = md.HasThis, ExplicitThis = md.ExplicitThis, CallingConvention = md.CallingConvention };
+                    foreach (var p in md.Parameters) mr.Parameters.Add(new ParameterDefinition(p.ParameterType));
+                    foreach (var gp in md.GenericParameters) mr.GenericParameters.Add(new GenericParameter(gp.Name, mr));
+                }
+                var imported = module.ImportReference(mr);
+                for (var i = kind == 2 ? 1 : 0; i < argc; i++) il.Emit(Mono.Cecil.Cil.OpCodes.Ldarg, m.Parameters[i]);
+                il.Emit(kind == 0 ? Mono.Cecil.Cil.OpCodes.Newobj : Mono.Cecil.Cil.OpCodes.Call, imported);
+                target = md;
+            }
+        }
+        if (target == null) { accessorsSkipped.Add($"{Path.GetFileName(path)}: {type.Name}.{m.Name} kind {kind} {name} (target not found)"); continue; }
+        il.Emit(Mono.Cecil.Cil.OpCodes.Ret);
+        m.ImplAttributes = MethodImplAttributes.IL | MethodImplAttributes.Managed;
+        m.IsPInvokeImpl = false;
+        m.Body = body;
+        m.CustomAttributes.Remove(ua);
+        accessorsRewritten.Add($"{Path.GetFileName(path)}: {type.Name}.{m.Name} -> {name}");
     }
     foreach (var attr in asm.CustomAttributes.Where(a => a.AttributeType.FullName == "System.Runtime.Versioning.TargetFrameworkAttribute").ToList())
     {
@@ -145,6 +210,11 @@ if (shim != null)
     foreach (var r in redirected.Distinct().OrderBy(x => x)) sb.AppendLine($"- {r}");
     sb.AppendLine();
 }
+sb.AppendLine($"UnsafeAccessor methods rewritten to IL bodies: {accessorsRewritten.Count}, skipped: {accessorsSkipped.Count}");
+sb.AppendLine();
+foreach (var r in accessorsSkipped) sb.AppendLine($"- skipped {r}");
+foreach (var r in accessorsRewritten.Take(40)) sb.AppendLine($"- {r}");
+sb.AppendLine();
 sb.AppendLine("## Unresolved references");
 sb.AppendLine();
 if (missing.Count == 0) sb.AppendLine("None: every type and member reference binds on .NET 8.");
