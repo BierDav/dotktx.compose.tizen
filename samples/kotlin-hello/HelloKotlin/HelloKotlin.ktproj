@@ -1,0 +1,13 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- The Kotlin half of the TV app: a Compose composition driving host-provided text labels.
+       DotKt only targets net10.0+, so CI retargets the output for .NET 8 (see ../Net8Retarget). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>HelloKotlin</AssemblyName>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DotKtX.AndroidX.Compose.Runtime" Version="[0.1.4]" />
+    <PackageReference Include="DotKtX.Coroutines" Version="[0.9.16]" />
+  </ItemGroup>
+</Project>
