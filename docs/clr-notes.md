@@ -6,3 +6,8 @@
   the `net8.0-tizen` runtime on the TV are unverified. Verify with `sdb dlog QuayTv:*` after installing.
 - The Compose scene (DotKt) will run its P/Invokes from the GL thread; DotKt targets net10/net11 today, so the scene
   assembly needs DotKt's .NET 8 support (workstream dotkt-net8) before it can be loaded by this net8.0-tizen app.
+- The tizen workload (Samsung.Tizen.Sdk 10.0.131 on the CI runner, TizenFX API 12 for `net8.0-tizen`) refuses a
+  manifest `api-version` below the TFM's TizenFX API level ("The api-version specified in tizen-manifest file is 9.
+  Current target framework net8.0-tizen is not supported"), so the manifest says `api-version="12"` (TizenFX API 12 =
+  Tizen 9.0). Whether the TV's installer reads that as an API level (fine) or as a platform version (12 > 9.0: refused)
+  is the first thing to check when installing; if refused, try `api-version="9.0"` with the check skipped.
