@@ -37,17 +37,41 @@ The harness implements the Kotlin `LabelHost` interface with a list of strings, 
 with simulated remote keys (Up ×3, Down ×5, OK) and checks the label texts after each recomposition,
 and that labels are updated in place rather than recreated.
 
-| Step | Result | Evidence |
-|---|---|---|
-| DotKt build of HelloKotlin (net10.0, Compose compiler plugin from the package) | ✅ builds | run [50060737392](https://github.com/BierDav/dotktx.compose.tizen/actions/runs/50060737392), step "Build HelloKotlin" |
-| C# consumes the Kotlin API (camelCase methods, `LabelHost` implemented in C#) | ✅ harness compiles for net8.0 and net10.0 | same run, step "Build harness" |
-| Static .NET 8 binding check, plain retarget | 5 unresolved refs, 3 APIs (table above) | same run, retarget report |
-| Static .NET 8 binding check, retarget + `DotKt.Net8Shim` | expected 0 unresolved | run on 4e2d450 or later |
-| Harness on .NET 10 x64 / .NET 8 x64 / .NET 8 arm32 (qemu) | pending: the first run failed with "framework 10.0.0 / 8.0.0 not found" (`RollForward=Disable` also blocks patch roll-forward; fixed with `LatestPatch`). The next runs' qemu arm32 step did not finish within 10+ minutes; the arm step now has `timeout 180/360` and runs `dotnet --info` first | runs on ca591b2 and later; logs are on branch `ci-results/kotlin-hello-kotlin` |
-| TPK build (`net8.0-tizen`, Samsung Tizen workload via `workload-install.sh`) | workload installs; first build failed (log not readable: the GitHub API was rate limited for the whole account during this session) | build log is on branch `ci-results/kotlin-hello-tpk` from ca591b2 |
+Run [50063226464](https://github.com/BierDav/dotktx.compose.tizen/actions/runs/50063226464) (ca591b2);
+full logs on branch `ci-results/kotlin-hello-kotlin`.
+
+| Step | Result |
+|---|---|
+| DotKt build of HelloKotlin (net10.0, Compose compiler plugin from the package) | ✅ |
+| C# consumes the Kotlin API (camelCase methods, `LabelHost` implemented in C#) | ✅ harness compiles for net8.0 and net10.0 |
+| Static check, plain retarget | 5 unresolved references to 3 APIs (table above) |
+| Static check, retarget + `DotKt.Net8Shim` (10 references redirected) | ✅ 0 unresolved in all 9 assemblies |
+| Harness on **.NET 10.0.16 x64** (original assemblies) | ✅ **OK**: composition, 4 recompositions on key presses, label inserted/removed for "below zero", labels updated in place, dispose clears |
+| Harness on **.NET 8.0.34 x64** (retargeted + shim) | ❌ `System.BadImageFormatException: Invalid usage of UnsafeAccessorAttribute` at `kotlin.collections.ArrayDeque`2.dotkt$unsafe$1$get_emptyElementData(ArrayDeque$companion$Companion)` ← `ArrayDeque`2..ctor()` |
+| **.NET 8.0.34 linux/arm/v7 under qemu** (`mcr.microsoft.com/dotnet/runtime:8.0`) | runtime starts (`dotnet --info` OK, the harness prints its banner); then the same `BadImageFormatException` as x64 |
+| (a) BierDav/dotkt `ci-clr-net8` release | not available yet |
+| TPK build | see branch `ci-results/kotlin-hello-tpk` / job `tpk`; the first attempt's log was unreadable (API rate limit) |
+
+### The runtime blocker: UnsafeAccessor on generic types
+
+DotKt lowers Kotlin cross-class private access (here `ArrayDeque<E>` reading its companion's private
+`emptyElementData`) to `[UnsafeAccessor]` extern methods. On .NET 8 `UnsafeAccessorAttribute` exists
+(so the static check passes) but **generic** types/methods are not supported: support for generics in
+UnsafeAccessor arrived in .NET 9 (dotnet/runtime#89439). The runtime rejects such accessors with
+"Invalid usage of UnsafeAccessorAttribute" at JIT time. A static checker can't see this; only running
+on .NET 8 does.
+
+Fix options:
+1. **In the retargeter (next step):** for every `[UnsafeAccessor]` extern method, make the target member
+   public (Cecil) and replace the extern with a plain IL body (`ldfld`/`ldsfld`/`call`/`newobj`). Same
+   semantics, works on any runtime, no DotKt change.
+2. **In DotKt (dotkt-net8 workstream):** when targeting net8, emit `internal`/public accessors (or plain
+   member access with `IgnoresAccessChecksToAttribute`) instead of UnsafeAccessor for generic owners.
 
 ## Notes for the dotkt-net8 workstream
 
+- Besides the APIs below, the emitter's use of `[UnsafeAccessor]` on generic types needs .NET 9
+  (see above): a net8 target must emit something else for generic owners.
 - The three APIs above are the complete list for stdlib + coroutines + atomicfu + compose runtime 0.1.4.
   A net8 build of DotKt.Stdlib needs a fallback for `OrderedDictionary` (e.g. its own ordered map) and
   the two .NET 9 reflection/delegate helpers; no compiler (IL emission) change was needed for this code.
