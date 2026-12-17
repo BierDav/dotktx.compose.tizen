@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tizen .NET TV app: the "tizen" workload (Samsung/Tizen.NET) turns this into a .tpk on build. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-tizen</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>DotKtX.Compose.Tizen</RootNamespace>
+    <AssemblyName>QuayTv</AssemblyName>
+    <VersionPrefix>0.1.0</VersionPrefix>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Tizen" Version="2.88.9" />
+  </ItemGroup>
+
+  <!-- Native libraries we ship ourselves (libskiko.so for armel), placed in the TPK's lib/ and
+       loaded by NativeLibraries.cs. -->
+  <ItemGroup>
+    <TizenTpkUserIncludeFiles Include="..\..\native\armel\*.so" TizenTpkSubDir="lib" />
+  </ItemGroup>
+
+</Project>
