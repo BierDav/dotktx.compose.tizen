@@ -50,7 +50,7 @@ full logs on branch `ci-results/kotlin-hello-kotlin`.
 | Harness on **.NET 8.0.34 x64** (retargeted + shim) | ❌ `System.BadImageFormatException: Invalid usage of UnsafeAccessorAttribute` at `kotlin.collections.ArrayDeque`2.dotkt$unsafe$1$get_emptyElementData(ArrayDeque$companion$Companion)` ← `ArrayDeque`2..ctor()` |
 | **.NET 8.0.34 linux/arm/v7 under qemu** (`mcr.microsoft.com/dotnet/runtime:8.0`) | runtime starts (`dotnet --info` OK, the harness prints its banner); then the same `BadImageFormatException` as x64 |
 | (a) BierDav/dotkt `ci-clr-net8` release | not available yet |
-| TPK build (`net8.0-tizen`, Tizen workload 10.0.126/8.0.400) | workload installs. The first compile failed only on `Timer` being ambiguous (`Tizen.NUI` vs `System.Threading`), and the referenced Kotlin assemblies resolved; fixed in the next commit. Logs on branch `ci-results/kotlin-hello-tpk` |
+| TPK build (`net8.0-tizen`, Tizen workload 10.0.126/8.0.400) | workload installs. The first compile failed only on `Timer` being ambiguous (`Tizen.NUI` vs `System.Threading`), and the referenced Kotlin assemblies resolved; fixed in 6c102e0. The next build failed: `net8.0-tizen` needs manifest `api-version` 12 (Tizen 9 = TizenFX API 12), not 9, which is fixed at the head commit. Logs on branch `ci-results/kotlin-hello-tpk` |
 
 ### The runtime blocker: UnsafeAccessor on generic types
 
@@ -65,6 +65,10 @@ Fix options:
 1. **In the retargeter (next step):** for every `[UnsafeAccessor]` extern method, make the target member
    public (Cecil) and replace the extern with a plain IL body (`ldfld`/`ldsfld`/`call`/`newobj`). Same
    semantics, works on any runtime, no DotKt change.
+   Status (f4e813e, run 50065681685): all 444 accessors rewritten and 0 skipped. .NET 8 x64 and arm32 now get past
+   `ArrayDeque` and fail later in `Recomposer.composeInitial` with `InvalidOperationException: ... not fully
+   instantiated`. The rewrite references generic targets by their open definition; it still has to build a
+   `GenericInstanceMethod` from the accessor's own generic parameters. That is the next fix.
 2. **In DotKt (dotkt-net8 workstream):** when targeting net8, emit `internal`/public accessors (or plain
    member access with `IgnoresAccessChecksToAttribute`) instead of UnsafeAccessor for generic owners.
 
