@@ -50,7 +50,7 @@ full logs on branch `ci-results/kotlin-hello-kotlin`.
 | Harness on **.NET 8.0.34 x64** (retargeted + shim) | ❌ `System.BadImageFormatException: Invalid usage of UnsafeAccessorAttribute` at `kotlin.collections.ArrayDeque`2.dotkt$unsafe$1$get_emptyElementData(ArrayDeque$companion$Companion)` ← `ArrayDeque`2..ctor()` |
 | **.NET 8.0.34 linux/arm/v7 under qemu** (`mcr.microsoft.com/dotnet/runtime:8.0`) | runtime starts (`dotnet --info` OK, the harness prints its banner); then the same `BadImageFormatException` as x64 |
 | (a) BierDav/dotkt `ci-clr-net8` release | not available yet |
-| TPK build | see branch `ci-results/kotlin-hello-tpk` / job `tpk`; the first attempt's log was unreadable (API rate limit) |
+| TPK build (`net8.0-tizen`, Tizen workload 10.0.126/8.0.400) | workload installs. The first compile failed only on `Timer` being ambiguous (`Tizen.NUI` vs `System.Threading`), and the referenced Kotlin assemblies resolved; fixed in the next commit. Logs on branch `ci-results/kotlin-hello-tpk` |
 
 ### The runtime blocker: UnsafeAccessor on generic types
 
