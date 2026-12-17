@@ -60,7 +60,10 @@ public static class NativeLibraries
     {
         try
         {
-            _appLib = global::Tizen.Applications.Application.Current?.DirectoryInfo?.Lib;
+            // The TPK installs as <root>/{bin,lib,res,shared}; DirectoryInfo has no Lib, so go from res/.
+            var res = global::Tizen.Applications.Application.Current?.DirectoryInfo?.Resource;
+            var root = res != null ? Path.GetDirectoryName(res.TrimEnd('/')) : Path.GetDirectoryName(AppContext.BaseDirectory.TrimEnd('/'));
+            if (root != null) _appLib = Path.Combine(root, "lib");
         }
         catch (Exception e)
         {
