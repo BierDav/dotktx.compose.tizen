@@ -83,7 +83,11 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          docker run --rm --platform linux/arm/v7 -e DOTNET_EnableWriteXorExecute=0 \
+          docker pull -q --platform linux/arm/v7 mcr.microsoft.com/dotnet/runtime:8.0
+          # First the bare runtime (tells a qemu/runtime hang from a harness hang), then the harness.
+          timeout 180 docker run --rm --platform linux/arm/v7 -e DOTNET_EnableWriteXorExecute=0 \
+            mcr.microsoft.com/dotnet/runtime:8.0 dotnet --info 2>&1 | tee out/run-net8-arm32-info.txt
+          timeout 360 docker run --rm --platform linux/arm/v7 -e DOTNET_EnableWriteXorExecute=0 \
             -v "$PWD/out/harness8:/app" -w /app mcr.microsoft.com/dotnet/runtime:8.0 \
             dotnet HelloKotlin.Harness.dll 2>&1 | tee out/run-net8-arm32.txt
       - name: Summary
@@ -110,6 +114,13 @@ jobs:
           path: |
             out/*.md
             out/*.txt
+      - name: Push results to branch ci-results/kotlin-hello-kotlin (readable over git when the API is rate limited)
+        if: always()
+        run: |
+          rm -rf /tmp/results && mkdir -p /tmp/results && cp -r out/*.md out/*.txt /tmp/results/ 2>/dev/null || true
+          cd /tmp/results && git init -q && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "results for $GITHUB_SHA run $GITHUB_RUN_ID" || exit 0
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/ci-results/kotlin-hello-kotlin
       - name: Fail if the .NET 8 arm32 run failed
         if: steps.net8arm.outcome != 'success'
         run: exit 1
@@ -130,18 +141,33 @@ jobs:
           dotnet-version: 8.0.x
       - name: Install the Tizen workload
         run: |
+          mkdir -p out
           curl -sSL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
           bash /tmp/workload-install.sh -d "$DOTNET_INSTALL_DIR"
-          dotnet workload list
+          dotnet workload list 2>&1 | tee out/tpk-workload.txt
       - name: Build TPK
+        id: build
+        continue-on-error: true
         working-directory: samples/kotlin-hello/HelloTv
         run: |
+          set -o pipefail
+          mkdir -p $GITHUB_WORKSPACE/out/tpk
           dotnet --version
-          dotnet build -c Release -p:KotlinNet8Dir=$GITHUB_WORKSPACE/out/net8
+          dotnet build -c Release -p:KotlinNet8Dir=$GITHUB_WORKSPACE/out/net8 2>&1 | tee $GITHUB_WORKSPACE/out/tpk-build.txt
           find . -name '*.tpk' -exec ls -la {} \;
           mkdir -p $GITHUB_WORKSPACE/out/tpk
           find . -name '*.tpk' -exec cp {} $GITHUB_WORKSPACE/out/tpk/ \;
-          cd $GITHUB_WORKSPACE/out/tpk && for f in *.tpk; do unzip -l "$f"; done
+          cd $GITHUB_WORKSPACE/out/tpk && for f in *.tpk; do unzip -l "$f"; done | tee $GITHUB_WORKSPACE/out/tpk-contents.txt
+      - name: Push results to branch ci-results/kotlin-hello-tpk (readable over git when the API is rate limited)
+        if: always()
+        run: |
+          rm -rf /tmp/results && mkdir -p /tmp/results && cp -r out/*.txt /tmp/results/ 2>/dev/null || true
+          cd /tmp/results && git init -q && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "results for $GITHUB_SHA run $GITHUB_RUN_ID" || exit 0
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/ci-results/kotlin-hello-tpk
+      - name: Fail if the TPK build failed
+        if: steps.build.outcome != 'success'
+        run: exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: tpk
