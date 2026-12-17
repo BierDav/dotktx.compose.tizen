@@ -17,7 +17,7 @@ internal sealed class Program : NUIApplication
 
         // Until the DotKt-compiled Compose scene implements IComposeSceneHost, a SkiaSharp test scene
         // proves the GL surface and the remote.
-        _host = new ComposeHost(Window.Instance, new SkiaTestScene(skiko), key =>
+        _host = new ComposeHost(Window.Default, new SkiaTestScene(skiko), key =>
         {
             if (key.Action == RemoteKeyAction.Up && (key.Key == RemoteKey.Back || key.Key == RemoteKey.Exit)) Exit();
             return true;
