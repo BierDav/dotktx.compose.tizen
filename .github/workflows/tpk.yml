@@ -52,6 +52,12 @@ jobs:
           find src/QuayTv/bin -name '*.tpk' -exec cp {} out/ \;
           ls -la out
           for t in out/*.tpk; do echo "== $t"; unzip -l "$t"; done
+          # Every native library we fetched must land in the TPK's lib/ (NativeLibraries.cs loads from there).
+          for so in native/armel/*.so; do
+            [ -e "$so" ] || continue
+            unzip -l out/*.tpk | grep -q " lib/$(basename "$so")$" || { echo "::error::$(basename "$so") missing from the TPK's lib/"; exit 1; }
+          done
+          unzip -l out/*.tpk | grep -q "bin/runtimes/tizen-armel/native/libSkiaSharp.so" || { echo "::error::no armel libSkiaSharp.so in the TPK"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
