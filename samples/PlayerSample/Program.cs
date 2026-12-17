@@ -40,7 +40,7 @@ internal sealed class App : NUIApplication
         window.KeyEvent += OnKey;
 
         _player = new PlayerService(TizenMediaBackend.ForWindow(window));
-        _player.Changed += (_, s) => Post(() => Show(s));
+        _player.Changed += (_, s) => OnMainThread(() => Show(s));
         _player.Open(_url, 0, playWhenReady: true);
     }
 
@@ -54,7 +54,8 @@ internal sealed class App : NUIApplication
         }
     }
 
-    private static void Post(Action action) => CoreApplication.Post(action);
+    // Player events arrive on the player's threads; NUI views change on the main loop only.
+    private static void OnMainThread(Action action) => CoreApplication.Post(action);
 
     private void Show(PlayerSnapshot s)
     {
