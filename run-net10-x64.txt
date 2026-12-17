@@ -1,0 +1,29 @@
+harness on .NET 10.0.16 X64
+[start] count=0 frames=1
+    Hello from Kotlin on .NET (DotKt + Compose runtime)
+    count = 0
+    even
+    Up/Right +1, Down/Left -1, OK resets
+    runtime: .NET 10.0.16 X64
+[after 3x up] count=3 frames=4
+    Hello from Kotlin on .NET (DotKt + Compose runtime)
+    count = 3
+    odd
+    Up/Right +1, Down/Left -1, OK resets
+    runtime: .NET 10.0.16 X64
+[after 5x down] count=-2 frames=9
+    Hello from Kotlin on .NET (DotKt + Compose runtime)
+    count = -2
+    even
+    below zero
+    Up/Right +1, Down/Left -1, OK resets
+    runtime: .NET 10.0.16 X64
+unknown key handled: False
+[after OK] count=0 frames=10
+    Hello from Kotlin on .NET (DotKt + Compose runtime)
+    count = 0
+    even
+    Up/Right +1, Down/Left -1, OK resets
+    runtime: .NET 10.0.16 X64
+disposed, labels left: 0
+OK
