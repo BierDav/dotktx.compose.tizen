@@ -1,0 +1,69 @@
+name: tpk
+
+on:
+  push:
+    branches: [clr/host, main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  tpk:
+    runs-on: ubuntu-latest
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install the Tizen workload
+        run: |
+          set -x
+          dotnet --info | head -20
+          echo "DOTNET_ROOT=$DOTNET_ROOT"
+          curl -sSL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o workload-install.sh
+          sudo bash workload-install.sh -d "$DOTNET_ROOT"
+          dotnet workload list
+
+      - name: Fetch native libraries (skiko for armel)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p native/armel
+          # libskiko.so for 32-bit ARM, built by the skiko-native-arm32 workstream.
+          if gh release download ci-clr-native-arm32 -R BierDav/skiko -p '*.so' -D native/armel --clobber; then
+            echo "skiko: $(ls native/armel)"
+          else
+            echo "::warning::BierDav/skiko release ci-clr-native-arm32 has no .so yet; the TPK ships without libskiko.so"
+          fi
+          ls -la native/armel
+
+      - name: Build the TPK
+        run: dotnet build src/QuayTv/QuayTv.csproj -c Release -p:VersionSuffix=bierdav.${{ github.run_number }}
+
+      - name: Collect the TPK
+        run: |
+          mkdir -p out
+          find src/QuayTv/bin -name '*.tpk' -exec cp {} out/ \;
+          ls -la out
+          for t in out/*.tpk; do echo "== $t"; unzip -l "$t"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quaytv-tpk
+          path: out/*.tpk
+
+      - name: Publish to release ci-clr-host
+        if: github.ref == 'refs/heads/clr/host' || github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ci-clr-host -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-clr-host -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "ci-clr-host" --notes "Rolling build of the Tizen TV host (unsigned TPK) from clr/host."
+          gh release upload ci-clr-host -R "$GITHUB_REPOSITORY" out/*.tpk --clobber
