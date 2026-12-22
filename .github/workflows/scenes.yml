@@ -22,9 +22,16 @@ env:
 jobs:
   kotlin:
     runs-on: ubuntu-latest
+    strategy: &scenes
+      fail-fast: false
+      matrix:
+        include:
+          - { scene: Skia, factory: tvscene.skia.DemoContentKt.createSkiaScene }
+          - { scene: Compose, factory: tvscene.compose.DemoScreenKt.createComposeScene }
+          - { scene: Perf, factory: tvscene.perf.PerfSceneKt.createPerfScene }
     steps:
       - uses: actions/checkout@v4
-        with: { fetch-depth: 0, ref: "${{ github.event.pull_request.head.sha }}" }
+        with: { ref: "${{ github.event.pull_request.head.sha }}" }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
       - uses: actions/setup-dotnet@v4
@@ -36,23 +43,25 @@ jobs:
           gh release download ci-clr-perf-deps -R $GITHUB_REPOSITORY
           sha256sum -c --quiet SHA256SUMS
       - run: |
-          for s in Skia Compose Perf; do
-            dotnet build kotlin/${s}Scene -c Release -o out/$s
-            dotnet run --project samples/kotlin-hello/AotRoots -- out/$s out/$s.rd.xml | tail -3
-          done
-          # What each scene has built in. The posters are fixed, so that the scroll test's results compare.
-          for s in Skia Compose Perf; do mkdir -p out/resources/$s; cp kotlin/SkiaScene/resources/* out/resources/$s/; done
-          tar -xzf kotlin/packages/posters.tar.gz -C out/resources/Perf
-          echo "$(git log -1 --format=%h ${{ github.event.pull_request.head.sha }}), Compose $(ls kotlin/packages | sed -n 's/^DotKtX.AndroidX.Compose.Ui.\([0-9].*\).nupkg$/\1/p')" > out/resources/Perf/build.txt
-          cat out/resources/Perf/build.txt
-          dotnet build kotlin/PerfSceneTest -c Release -o out/PerfTest
-          dotnet build kotlin/SkiaSceneTest -c Release -o out/SkiaTest
-          dotnet build kotlin/ComposeSceneTest -c Release -o out/ComposeJitTest -p:KotlinDir=$PWD/out/Compose
-          rm -r kotlin/ComposeSceneTest/obj
-          dotnet build kotlin/ComposeSceneTest -c Release -o out/ComposeTest
-          grep -ho 'tvscene[^ ]*' out/*.rd.xml | sort | uniq -c | head
+          s=${{ matrix.scene }}
+          dotnet build kotlin/${s}Scene -c Release -o out/$s
+          dotnet run --project samples/kotlin-hello/AotRoots -- out/$s out/$s.rd.xml | tail -3
+          grep -o 'tvscene[^ ]*' out/$s.rd.xml | sort | uniq -c | head
+          # What the scene has built in.
+          mkdir -p out/resources/$s; cp kotlin/SkiaScene/resources/* out/resources/$s/
+          if [ $s = Compose ]; then
+            dotnet build kotlin/ComposeSceneTest -c Release -o out/ComposeJitTest -p:KotlinDir=$PWD/out/Compose
+            rm -r kotlin/ComposeSceneTest/obj
+          fi
+          if [ $s = Perf ]; then
+            # The posters are fixed, so that the scroll test's results compare.
+            tar -xzf kotlin/packages/posters.tar.gz -C out/resources/Perf
+            echo "$(git log -1 --format=%h), Compose $(ls kotlin/packages | sed -n 's/^DotKtX.AndroidX.Compose.Ui.\([0-9].*\).nupkg$/\1/p')" > out/resources/Perf/build.txt
+            cat out/resources/Perf/build.txt
+          fi
+          dotnet build kotlin/${s}SceneTest -c Release -o out/${s}Test
       - uses: actions/upload-artifact@v4
-        with: { name: kotlin, path: out }
+        with: { name: "kotlin-${{ matrix.scene }}", path: out }
 
   # libskiko.so and the bindings must come from the same skiko sources: docs/clr-notes.md.
   libskiko:
@@ -70,18 +79,12 @@ jobs:
   x64:
     needs: [kotlin, libskiko]
     runs-on: ubuntu-latest
-    strategy: &scenes
-      fail-fast: false
-      matrix:
-        include:
-          - { scene: Skia, factory: tvscene.skia.DemoContentKt.createSkiaScene }
-          - { scene: Compose, factory: tvscene.compose.DemoScreenKt.createComposeScene }
-          - { scene: Perf, factory: tvscene.perf.PerfSceneKt.createPerfScene }
+    strategy: *scenes
     env: { LIBGL_ALWAYS_SOFTWARE: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: kotlin, path: out }
+        with: { name: "kotlin-${{ matrix.scene }}", path: out }
       - uses: actions/download-artifact@v4
         with: { name: libskiko, path: skiko }
       - uses: actions/setup-dotnet@v4
@@ -178,7 +181,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: kotlin, path: out }
+        with: { name: "kotlin-${{ matrix.scene }}", path: out }
       - uses: actions/download-artifact@v4
         with: { name: libskiko, path: skiko }
       - uses: actions/download-artifact@v4

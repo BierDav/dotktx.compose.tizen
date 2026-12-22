@@ -9,7 +9,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using DotKtX.Compose.Tizen.Host;
-using DotKtX.Compose.Tizen.Player;
 using static Screen;
 
 /// <summary>
