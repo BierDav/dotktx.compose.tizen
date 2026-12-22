@@ -39,7 +39,7 @@ static unsafe class Exports
                 host.Close();
                 return NoGl;
             }
-            var environment = new SceneEnvironment(host, gl, p->GetProcAddress, p->Width, p->Height, p->Density,
+            var environment = new SceneEnvironment(host, gl, new Resources(), p->GetProcAddress, p->Width, p->Height, p->Density,
                 Text(p->DataDir), Text(p->CacheDir), Text(p->Locale));
             *scene = GCHandle.ToIntPtr(GCHandle.Alloc(new Scene(SceneFactory.Create(environment), host)));
             return Ok;
@@ -183,6 +183,17 @@ sealed unsafe class Host(Abi.HostCallbacks callbacks) : SceneHost
     static byte[]? Utf8(string? s) => s == null ? null : Encoding.UTF8.GetBytes(s + "\0");
 }
 
+sealed class Resources : SceneResources
+{
+    public sbyte[] read(string name) // Kotlin's ByteArray
+    {
+        using var stream = typeof(Resources).Assembly.GetManifestResourceStream(name) ?? throw new FileNotFoundException($"{name} is not built into the scene library");
+        var bytes = new sbyte[stream.Length];
+        stream.ReadExactly(MemoryMarshal.AsBytes(bytes.AsSpan()));
+        return bytes;
+    }
+}
+
 sealed unsafe class Gl : SceneGl
 {
     const uint Framebuffer = 0x8D40, ScissorTest = 0x0C11, ColorBufferBit = 0x4000;
@@ -190,6 +201,8 @@ sealed unsafe class Gl : SceneGl
     delegate* unmanaged[Cdecl]<uint, uint, void> _bindFramebuffer;
     delegate* unmanaged[Cdecl]<int, int, int, int, void> _viewport, _scissor;
     delegate* unmanaged[Cdecl]<uint, void> _enable, _disable, _clear;
+    delegate* unmanaged[Cdecl]<uint, int*, void> _getInteger;
+    delegate* unmanaged[Cdecl]<uint, byte*> _getString;
     // GL's own functions do take floats by value. The library and the TV's driver are both soft-float.
     delegate* unmanaged[Cdecl]<float, float, float, float, void> _clearColor;
 
@@ -216,12 +229,26 @@ sealed unsafe class Gl : SceneGl
             _clear = (delegate* unmanaged[Cdecl]<uint, void>)Find("glClear"u8),
             _clearColor = (delegate* unmanaged[Cdecl]<float, float, float, float, void>)Find("glClearColor"u8),
         };
-        return complete ? gl : null;
+        if (!complete) return null;
+        // Only scenes that draw with Skia need these.
+        gl._getInteger = (delegate* unmanaged[Cdecl]<uint, int*, void>)Find("glGetIntegerv"u8);
+        gl._getString = (delegate* unmanaged[Cdecl]<uint, byte*>)Find("glGetString"u8);
+        return gl;
     }
 
     public void bindFramebuffer(int framebuffer) => _bindFramebuffer(Framebuffer, (uint)framebuffer);
     public void viewport(int x, int y, int width, int height) => _viewport(x, y, width, height);
     public void noScissor() => _disable(ScissorTest);
+
+    public int getInteger(int name)
+    {
+        // Some values have up to four numbers.
+        var values = stackalloc int[4];
+        if (_getInteger != null) _getInteger((uint)name, values);
+        return values[0];
+    }
+
+    public bool hasContext() => _getString != null && _getString(0x1F02) != null; // GL_VERSION
 
     public void scissor(int x, int y, int width, int height)
     {

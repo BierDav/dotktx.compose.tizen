@@ -68,6 +68,10 @@ which are open-source Tizen and not Samsung's TV build.
   set `g_libSslUses32BitTime`.
 - .NET 11, not 10: the ilc up to 10.0.16 crashes on DotKtX.Coroutines ("Specified cast is not valid" in
   `IsReflectionBlocked`). It drops the type arguments of a delegate to an overridden generic virtual method. 11.0 has the fix.
+- .NET 11.0.1, not 11.0.0: code from ilc 11.0.0 can crash in default interface methods of generic interfaces
+  (dotnet/runtime#136073). Comparing two DotKt maps does: SIGTRAP in the stub for `KotlinMapStorage`'s `Keys` (macOS arm64). `eng/NativeAotVersion.targets` pins ilc, the framework and the
+  static libraries to one version, whatever SDK is installed, and fails the build if one differs. The probe "map equality"
+  in `AotProbes.kt` compares maps in the library, on x64 and on armel under qemu.
 - `eng/check-armel.sh` checks soft-float, glibc and that nothing calls the kernel's user helpers.
 - An assembly name ignores case: a library `hellokotlin` that references `HelloKotlin.dll` confuses ilc.
 - .NET 11 names the output `lib<name>.so`, .NET 10 `<name>.so`.
@@ -91,7 +95,7 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 - In MSBuild a list on the command line (`-p:X=a%3Bb`) stays one item. Write such lists in the project.
 - A type the JIT refuses to load (a class that lacks an interface's method) gives no warning in ilc. Direct calls work, a call
   through the interface ends the process. So run a failing scenario on ordinary .NET 10 first.
-- The other warnings (equality, enums, value descriptions, map access) have not failed in the 14 probes of
+- The other warnings (equality, enums, value descriptions, map access) have not failed in the probes of
   `AotProbes.kt`, whose results CI compares with the JIT's.
 - An exception inside a composition is hidden if giving up the composition fails as well: the log then shows only the second.
 
@@ -106,3 +110,43 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 - Do not poll with `Volatile.Read(ref x)` in a loop that calls nothing else. Tizen's .NET 6.0.9 then hangs in the next garbage
   collection, without any library of ours (7 of 7 runs under the patched QEMU). The same loop on a `volatile` field passes
   (4 of 4). Whether the TV does the same is not known, and neither is the reason.
+
+## Skia from Kotlin (kotlin/SkiaScene, samples/SkiaScene)
+
+- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81) and `libskiko-linux-armel.so` match: all 965 imported functions are
+  exported, and both come from the same skiko sources (Skia m159), although the versions in their names differ. Their
+  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-compose-deps`.
+- `DirectPInvoke` for `skiko` plus linking against `libskiko.so` makes a missing function a build error. `libtvscene.so` finds
+  the library beside itself (RUNPATH `$ORIGIN`).
+- `org_jetbrains_skiko_clr_GLInterface_makeAssembled` takes the host's `tvs_get_proc_address` as it is. skiko's Kotlin API has
+  no function for it, hence the two imports at the end of `SkiaTvScene.kt`.
+- An object that nobody closes is freed after a garbage collection (since build 81). It may hold a texture, so it waits in
+  `NativeReleaseQueue` for the thread with the GL context: `SkiaTvScene` attaches, drains before each frame, and detaches.
+- After foreign GL calls Skia needs `resetGLAll()`, in practice before each frame. If the GL context is gone at dispose,
+  `abandon()` must come before anything is closed.
+- The Info key logs how many of Skia's objects are alive (`NativeReleaseQueue.liveCount`). Unused ones count until the next
+  garbage collection, so the number swings; holding Info collects first. The native heap alone is too coarse
+  to show a few leaked objects.
+- Do not measure the native heap on llvmpipe without a swap or `glFinish` per frame. It queues frames and keeps hundreds of MB
+  for them, which looks like a leak in Skia.
+- Text needs `Font.isSubpixel = true` and `FontHinting.NONE`; otherwise Linux spaces the letters unevenly.
+- Costs of the demo scene: `libtvscene.so` 3.4 MB and `libskiko.so` 18.1 MB on armel; 1.4 to 2.5 KB allocated per frame by the
+  library, nothing by the host's .NET. All of it is measured on x86-64 or QEMU, not on a TV.
+
+## A Compose UI (kotlin/ComposeScene, samples/ComposeScene)
+
+- `ComposeContent` runs any `@Composable` on the GL thread: the frame call recomposes, lays out, and draws only if the scene
+  has a draw pending. `Dispatchers.Main` is a queue that the frame call empties. It has to be installed for each scene anew:
+  after a loss of the GL context the thread may be another one, and `ClrComposeHost` only installs it once.
+- Do not ask `ClrComposeHost.needsFrame()` in every frame call: it allocates 3.3 KB each time, for the reason below. The
+  `onInvalidate` callback says the same for free.
+- DotKt 0.9.41: `isEmpty()`, `isNotEmpty()`, `lastIndex` and `indices` of a `List` look through the object's interfaces by
+  reflection, 3 to 11 µs and 1 KB per call on a Mac. `size` is fast. Compose's `fastForEach` uses them, so about half of the
+  100 KB that a drawn frame allocates comes from there.
+- Keys: the UI gets every key first. What it leaves of the arrows moves the focus. Back that it leaves goes to
+  `navigationevent` when released, which is what `NavigationBackHandler` and dialogs listen to, and otherwise to the host.
+- `ClrComposeHost` (build 81) moves the focus with an arrow in the main screen even while a dialog or popup is open. Until
+  that is fixed, a dialog's content needs `moveFocusHere()` of `DemoScreen.kt`.
+- When a scene is disposed, a garbage collection runs before Skia's context closes. Otherwise the last screen's textures and
+  about 40 objects per scene wait for the next full collection.
+- A panel that takes the focus must give it back itself when it closes; a `Dialog` does that by itself.

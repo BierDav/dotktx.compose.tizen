@@ -1,0 +1,41 @@
+<Project>
+  <!-- One .NET patch version for everything in a native library: the compiler (ilc), the managed framework, and the
+       static libraries. Left alone, the installed SDK picks the first two, and ilc 11.0.0 emits code that crashes
+       (dotnet/runtime#136073; docs/clr-notes.md). To move to a new version, change it here and in the workflows, which
+       build the armel static libraries from the same tag. Every project with PublishAot imports this file. -->
+  <PropertyGroup>
+    <NativeAotVersion Condition="'$(TargetFramework)' == 'net11.0'">11.0.1</NativeAotVersion>
+    <!-- Only the comparison in nativeaot-armel.yml. -->
+    <NativeAotVersion Condition="'$(TargetFramework)' == 'net10.0'">10.0.16</NativeAotVersion>
+    <RuntimeFrameworkVersion>$(NativeAotVersion)</RuntimeFrameworkVersion>
+  </PropertyGroup>
+
+  <!-- In a target, because the SDK's list is imported at a place that differs between SDKs. Restore runs it too. -->
+  <Target Name="PinILCompiler" BeforeTargets="ProcessFrameworkReferences">
+    <ItemGroup>
+      <KnownILCompilerPack Condition="'%(TargetFramework)' == '$(TargetFramework)'" ILCompilerPackVersion="$(NativeAotVersion)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- What the build really uses, whatever a property, an SDK or a wrong ArmelPackDir did to the above. -->
+  <Target Name="CheckNativeAotVersion" BeforeTargets="WriteIlcRspFileForCompilation" DependsOnTargets="SetupProperties">
+    <ItemGroup>
+      <_AotPart Include="ilc" Where="$(IlcToolsPath)" />
+      <_AotPart Include="managed framework" Where="$(IlcFrameworkPath)" />
+      <_AotPart Include="static libraries" Where="$(IlcFrameworkNativePath)" Condition="'$(Armel)' != 'true'" />
+      <_AotPart Update="@(_AotPart)" Found="$([System.Text.RegularExpressions.Regex]::Match('%(Where)', '(?&lt;=[/\\])\d+\.\d+\.\d+[^/\\]*(?=[/\\])').Value)" />
+    </ItemGroup>
+    <PropertyGroup Condition="'$(Armel)' == 'true'">
+      <_ArmelRuntime>$(ArmelPackDir)/libRuntime.WorkstationGC.a</_ArmelRuntime>
+      <!-- The version its build wrote into it, such as 11.0.1-ci. -->
+      <_ArmelRuntimeVersion Condition="Exists('$(_ArmelRuntime)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_ArmelRuntime)')), '\d+\.\d+\.\d+(?=-ci)').Value)</_ArmelRuntimeVersion>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(Armel)' == 'true'">
+      <_AotPart Include="armel static libraries" Where="$(ArmelPackDir)" Found="$(_ArmelRuntimeVersion)" />
+    </ItemGroup>
+    <Error Condition="'$(NativeAotVersion)' == ''" Text="NativeAotVersion.targets has no version for $(TargetFramework)." />
+    <Error Condition="'%(_AotPart.Found)' != '$(NativeAotVersion)'"
+           Text="NativeAOT versions differ: %(_AotPart.Identity) is '%(_AotPart.Found)', not $(NativeAotVersion) (%(_AotPart.Where)). See eng/NativeAotVersion.targets." />
+    <Message Importance="high" Text="NativeAOT: %(_AotPart.Identity) %(_AotPart.Found)" />
+  </Target>
+</Project>
