@@ -18,10 +18,11 @@ only a TV can answer, is in [player.md](player.md).
 
 - **Nucleus compiles unchanged.** All of `media-engine` and `media-player` 3.0.6 `commonMain` goes through DotKt 0.9.41 as
   published. `kotlin/nucleus/MavenSources.targets` compiles a library straight from its `-sources.jar`.
-- **Quay's `PlayerSession`, `PlaybackRecovery` and `PlaybackStatus` compile unchanged too**, but hit three of DotKt's known bugs
-  at run time. `kotlin/PlayerTest/QuaySources.targets` changes five lines and names the bug for each. Build with
+- **Quay's `PlayerSession`, `PlaybackRecovery` and `PlaybackStatus` compile unchanged too**, but the scanner below finds
+  three of DotKt's known bugs in `PlayerSession.kt`: lines 389 (progress is saved once only), 531, 532, 580 and 675 (`a ?: b`),
+  and 804 (mixed widths). `kotlin/PlayerTest/QuaySources.targets` works around them and names the bug for each. Build with
   `-p:QuayUnpatched=true` to see whether a newer DotKt still needs that.
-- `find-dotkt-bugs.py` (branch `clr/retest-0.9.41` of BierDav/dotkt) finds nothing in any of it; CI runs it on every push. It reads
+- `find-dotkt-bugs.py` (branch `clr/retest-0.9.41` of BierDav/dotkt) finds nothing in what is built here; CI runs it on every push. It reads
   JSON BIR, so build with `-p:DotKtBirFormat=json`.
 - With `DotKt.Sdk.Mpp`, sources inside the project directory are included already. List only `DotKtCommon`.
 - An `expect` declaration needs its file among the common sources even when it is a stub of ours (`common/FileKit.kt`).
