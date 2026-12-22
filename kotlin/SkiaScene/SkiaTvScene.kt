@@ -10,6 +10,7 @@ import org.jetbrains.skia.Surface
 import org.jetbrains.skia.SurfaceColorFormat
 import org.jetbrains.skia.SurfaceOrigin
 import org.jetbrains.skia.gpu.ganesh.makeFromBackendRenderTarget
+import org.jetbrains.skia.impl.NativeReleaseQueue
 import org.jetbrains.skia.impl.RefCnt
 import tvscene.SceneEnvironment
 import tvscene.SceneKey
@@ -19,7 +20,12 @@ import tvscene.TvScene
 private const val GL_SAMPLES = 0x80A9
 private const val GL_STENCIL_BITS = 0x0D57
 
-/** Draws a [SkiaContent] into the framebuffer that each frame call names. [createContent] runs once Skia has its context. */
+/**
+ * Draws a [SkiaContent] into the framebuffer that each frame call names. [createContent] runs once Skia has its context.
+ *
+ * Skia objects that nobody closed wait in [NativeReleaseQueue] after a garbage collection, and are freed here, on the GL
+ * thread: they may hold textures.
+ */
 class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnvironment) -> SkiaContent) : TvScene {
     private val context: DirectContext = createContext(env.glProcAddress)
     private val content: SkiaContent
@@ -30,10 +36,12 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
     private var height = 0
 
     init {
+        NativeReleaseQueue.attach()
         try {
             content = createContent(env)
         } catch (e: Throwable) {
             context.close()
+            NativeReleaseQueue.detach()
             throw e
         }
         content.resize(env.width, env.height, env.density)
@@ -45,6 +53,7 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
     }
 
     override fun frame(framebuffer: Int, width: Int, height: Int, timeNanos: Long): Boolean {
+        NativeReleaseQueue.drain()
         // The host draws with GL between frames, so nothing Skia remembers about the state holds.
         context.resetGLAll()
         val surface = surfaceFor(framebuffer, width, height)
@@ -87,7 +96,10 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
         if (!env.gl.hasContext()) context.abandon()
         content.dispose()
         closeSurface()
+        NativeReleaseQueue.drain()
         context.close()
+        // What is collected later only has memory left to free, so any thread may.
+        NativeReleaseQueue.detach()
     }
 }
 
