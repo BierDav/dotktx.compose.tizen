@@ -156,7 +156,7 @@ jobs:
           ALLOCATION_SAMPLES=$PWD/allocations/samples.bin DOTNET_ROLL_FORWARD=LatestPatch \
             timeout 900 dotnet out/PerfTest/PerfSceneTest.dll out/x64/libtvscene.so 1080 17 allocations/pictures | tee allocations/run.txt
           nm -n --defined-only out/x64/libtvscene.so.dbg > allocations/symbols.txt
-          ls -la allocations
+          python3 tools/allocations/report.py allocations | tee allocations/report.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: allocations, path: allocations }
