@@ -5,3 +5,4 @@ artifacts/
 native/armel/*.so
 native/stub/out/
 kotlin/feed/*.nupkg
+samples/PlayerSample/res/
