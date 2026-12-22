@@ -38,7 +38,9 @@ jobs:
       - name: Install the Tizen workload
         run: |
           curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
-          sudo bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
+          sudo chown -R "$USER" "$DOTNET_ROOT"
+          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
           dotnet workload list
       - name: Build the TPK
         run: dotnet build TvProbe.csproj -c Release
