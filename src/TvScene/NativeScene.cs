@@ -8,12 +8,17 @@ namespace DotKtX.Compose.Tizen.Host;
 
 /// <summary>
 /// A scene in libtvscene.so, behind the C ABI of native/include/tvscene.h. The host calls the
-/// <see cref="IComposeSceneHost"/> members on the GL thread; <see cref="SetPlayerState"/> works from any thread.
+/// <see cref="IComposeSceneHost"/> members on the GL thread; <see cref="SetPlayerState"/>, <see cref="SetTextInputState"/>
+/// and <see cref="AppEvent"/> work from any thread.
 /// </summary>
 public sealed unsafe class NativeScene : IComposeSceneHost
 {
     private readonly ISceneServices _services;
     private readonly string _dataDir, _cacheDir, _locale;
+    private readonly SceneDevice _device;
+    private readonly List<TextInputState> _textStates = new();
+    private readonly object _appEvents = new(); // guards _scene for them; not held while a scene is made or disposed, which takes long
+    private bool _hidden;
     private GCHandle _self;
     private IntPtr _scene;
     private int _width, _height;
@@ -24,7 +29,7 @@ public sealed unsafe class NativeScene : IComposeSceneHost
 
     /// <exception cref="DllNotFoundException">no libtvscene.so, or it does not load here</exception>
     /// <exception cref="InvalidOperationException">it speaks another ABI version</exception>
-    public NativeScene(ISceneServices services, string dataDir, string cacheDir, string locale)
+    public NativeScene(ISceneServices services, string dataDir, string cacheDir, string locale, SceneDevice? device = null)
     {
         NativeSceneAbi.CheckLayout();
         _version = NativeSceneAbi.tvs_abi_version();
@@ -34,6 +39,7 @@ public sealed unsafe class NativeScene : IComposeSceneHost
         _dataDir = dataDir;
         _cacheDir = cacheDir;
         _locale = locale;
+        _device = device ?? new SceneDevice();
     }
 
     public void Init(in GlContextInfo gl, float density)
@@ -46,12 +52,17 @@ public sealed unsafe class NativeScene : IComposeSceneHost
         }
         else
         {
-            Create(gl, density);
+            var scene = Create(gl, density);
+            lock (_appEvents)
+            {
+                _scene = scene;
+                if (_hidden) Send(Host.AppEvent.Hidden);
+            }
         }
         (_width, _height, _density) = (gl.Width, gl.Height, density);
     }
 
-    private void Create(in GlContextInfo gl, float density)
+    private IntPtr Create(in GlContextInfo gl, float density)
     {
         _self = GCHandle.Alloc(this);
         using var strings = new Utf8Strings();
@@ -64,33 +75,43 @@ public sealed unsafe class NativeScene : IComposeSceneHost
             OpenBrowser = &OnOpenBrowser,
             PlayerCommand = &OnPlayerCommand,
             VideoRect = &OnVideoRect,
+            TextInput = &OnTextInput,
         };
-        var p = new NativeSceneAbi.InitParams
+        fixed (byte* key = _device.StorageKey)
         {
-            StructSize = Size<NativeSceneAbi.InitParams>(),
-            AbiVersion = _version,
-            Width = gl.Width,
-            Height = gl.Height,
-            Density = density,
-            GetProcAddress = gl.GetProcAddress,
-            Callbacks = &callbacks,
-            DataDir = strings.Add(_dataDir),
-            CacheDir = strings.Add(_cacheDir),
-            Locale = strings.Add(_locale),
-        };
-        IntPtr scene;
-        var result = NativeSceneAbi.tvs_init(&p, &scene);
-        if (result < 0 || scene == IntPtr.Zero)
-        {
-            _self.Free();
-            throw new InvalidOperationException($"tvs_init failed: {result}");
+            var p = new NativeSceneAbi.InitParams
+            {
+                StructSize = Size<NativeSceneAbi.InitParams>(),
+                AbiVersion = _version,
+                Width = gl.Width,
+                Height = gl.Height,
+                Density = density,
+                GetProcAddress = gl.GetProcAddress,
+                Callbacks = &callbacks,
+                DataDir = strings.Add(_dataDir),
+                CacheDir = strings.Add(_cacheDir),
+                Locale = strings.Add(_locale),
+                DeviceName = strings.Add(_device.Name),
+                TimeZone = strings.Add(_device.TimeZone),
+                StorageKey = key,
+                StorageKeySize = _device.StorageKey?.Length ?? 0,
+                UtcOffsetMinutes = _device.UtcOffsetMinutes ?? NativeSceneAbi.UtcOffsetUnknown,
+            };
+            IntPtr scene;
+            var result = NativeSceneAbi.tvs_init(&p, &scene);
+            if (result < 0 || scene == IntPtr.Zero)
+            {
+                _self.Free();
+                throw new InvalidOperationException($"tvs_init failed: {result}");
+            }
+            return scene;
         }
-        _scene = scene;
     }
 
     public bool OnKey(in RemoteKeyEvent key)
     {
         if (_scene == IntPtr.Zero) return false;
+        DeliverTextStates(); // whether the keyboard is still there decides what a key means
         using var strings = new Utf8Strings();
         var e = new NativeSceneAbi.KeyEvent
         {
@@ -107,9 +128,63 @@ public sealed unsafe class NativeScene : IComposeSceneHost
     /// <summary>The scene gets the newest state before its next frame.</summary>
     public void SetPlayerState(ScenePlayerState state) => Interlocked.Exchange(ref _playerState, state);
 
+    /// <summary>The scene gets it before its next frame or key.</summary>
+    public void SetTextInputState(TextInputState state)
+    {
+        lock (_textStates)
+        {
+            var last = _textStates.Count - 1;
+            if (last >= 0 && _textStates[last] is { Event: TextInputEvent.Changed } old && old.SessionId == state.SessionId) _textStates[last] = state;
+            else _textStates.Add(state);
+        }
+    }
+
+    /// <summary>Returns when the scene has reacted. It may wait for a frame.</summary>
+    public void AppEvent(AppEvent e)
+    {
+        lock (_appEvents)
+        {
+            if (e != Host.AppEvent.LowMemory) _hidden = e == Host.AppEvent.Hidden;
+            if (_scene != IntPtr.Zero) Send(e);
+        }
+    }
+
+    private void Send(AppEvent e)
+    {
+        if (_version >= 3) Check("tvs_app_event", NativeSceneAbi.tvs_app_event(_scene, (int)e));
+    }
+
+    private void DeliverTextStates()
+    {
+        while (true)
+        {
+            TextInputState s;
+            lock (_textStates)
+            {
+                if (_textStates.Count == 0) return;
+                s = _textStates[0];
+                _textStates.RemoveAt(0);
+            }
+            if (_version < 3) continue;
+            using var strings = new Utf8Strings();
+            var p = new NativeSceneAbi.TextInputState
+            {
+                StructSize = Size<NativeSceneAbi.TextInputState>(),
+                SessionId = s.SessionId,
+                Revision = s.Revision,
+                Event = (int)s.Event,
+                SelectionStart = s.SelectionStart,
+                SelectionEnd = s.SelectionEnd,
+                Text = strings.Add(s.Text),
+            };
+            Check("tvs_text_input_changed", NativeSceneAbi.tvs_text_input_changed(_scene, &p));
+        }
+    }
+
     public bool Render(in GlContextInfo gl, long nanoTime)
     {
         if (_scene == IntPtr.Zero) return false;
+        DeliverTextStates();
         if (Interlocked.Exchange(ref _playerState, null) is { } state) Deliver(state);
         var p = new NativeSceneAbi.FrameParams
         {
@@ -175,9 +250,13 @@ public sealed unsafe class NativeScene : IComposeSceneHost
     public void Dispose()
     {
         if (_scene == IntPtr.Zero) return;
-        NativeSceneAbi.tvs_dispose(_scene);
-        _scene = IntPtr.Zero;
+        var scene = _scene;
+        lock (_appEvents) _scene = IntPtr.Zero;
+        NativeSceneAbi.tvs_dispose(scene);
         _self.Free();
+        lock (_textStates) _textStates.Clear();
+        // The next scene counts its sessions from 1 again.
+        if (_version >= 3) _services.TextInput(new TextInputRequest(0));
     }
 
     // A scene that fails, fails every frame: log it when the error changes.
@@ -227,6 +306,15 @@ public sealed unsafe class NativeScene : IComposeSceneHost
         if (r == null || r->StructSize < Size<NativeSceneAbi.VideoRect>()) return;
         var rect = new VideoRect((VideoMode)r->Mode, r->X, r->Y, r->Width, r->Height);
         Guard(ctx, s => s.SetVideoRect(rect));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnTextInput(IntPtr ctx, NativeSceneAbi.TextInput* r)
+    {
+        if (r == null || r->StructSize < Size<NativeSceneAbi.TextInput>()) return;
+        var request = new TextInputRequest(r->SessionId, r->Revision, (TextLayout)r->Layout, (TextAction)r->Action, r->SelectionStart, r->SelectionEnd,
+            Marshal.PtrToStringUTF8((IntPtr)r->Text) ?? "");
+        Guard(ctx, s => s.TextInput(request));
     }
 
     private static void Guard(IntPtr ctx, Action<ISceneServices> action)

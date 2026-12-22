@@ -27,7 +27,7 @@ static unsafe class Exports
         if (p->AbiVersion != Abi.Version) return WrongAbiVersion;
         var c = p->Callbacks;
         if (c == null || c->StructSize < sizeof(Abi.HostCallbacks) || p->GetProcAddress == IntPtr.Zero) return BadArgument;
-        if (c->Log == null || c->Exit == null || c->OpenBrowser == null || c->PlayerCommand == null || c->VideoRect == null) return BadArgument;
+        if (c->Log == null || c->Exit == null || c->OpenBrowser == null || c->PlayerCommand == null || c->VideoRect == null || c->TextInput == null) return BadArgument;
         var host = new Host(*c);
         try
         {
@@ -40,7 +40,9 @@ static unsafe class Exports
                 return NoGl;
             }
             var environment = new SceneEnvironment(host, gl, new Resources(), p->GetProcAddress, p->Width, p->Height, p->Density,
-                Text(p->DataDir), Text(p->CacheDir), Text(p->Locale));
+                Text(p->DataDir), Text(p->CacheDir), Text(p->Locale), Text(p->DeviceName), Text(p->TimeZone),
+                p->UtcOffsetMinutes == Abi.UtcOffsetUnknown ? null : p->UtcOffsetMinutes,
+                p->StorageKey == null ? null : new ReadOnlySpan<sbyte>(p->StorageKey, p->StorageKeySize).ToArray());
             *scene = GCHandle.ToIntPtr(GCHandle.Alloc(new Scene(SceneFactory.Create(environment), host)));
             return Ok;
         }
@@ -93,6 +95,31 @@ static unsafe class Exports
             return Ok;
         }
         catch (Exception e) { return s.Host.Fail("tvs_player_state_changed", e); }
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "tvs_text_input_changed", CallConvs = [typeof(CallConvCdecl)])]
+    public static int TextInputChanged(IntPtr scene, Abi.TextInputState* p)
+    {
+        if (Find(scene) is not { } s || p == null || p->StructSize < sizeof(Abi.TextInputState)) return BadArgument;
+        try
+        {
+            s.Kotlin.textInput(new SceneTextInputState(p->SessionId, p->Revision, p->Event, p->SelectionStart, p->SelectionEnd, Text(p->Text) ?? ""));
+            return Ok;
+        }
+        catch (Exception e) { return s.Host.Fail("tvs_text_input_changed", e); }
+    }
+
+    /// <summary>Any thread.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "tvs_app_event", CallConvs = [typeof(CallConvCdecl)])]
+    public static int AppEvent(IntPtr scene, int type)
+    {
+        if (Find(scene) is not { } s) return BadArgument;
+        try
+        {
+            s.Kotlin.appEvent(type);
+            return Ok;
+        }
+        catch (Exception e) { return s.Host.Fail("tvs_app_event", e); }
     }
 
     [UnmanagedCallersOnly(EntryPoint = "tvs_dispose", CallConvs = [typeof(CallConvCdecl)])]
@@ -170,6 +197,20 @@ sealed unsafe class Host(Abi.HostCallbacks callbacks) : SceneHost
         var rect = new Abi.VideoRect { StructSize = (uint)sizeof(Abi.VideoRect), Mode = mode, X = x, Y = y, Width = width, Height = height };
         lock (_lock)
             if (!_closed) callbacks.VideoRect(callbacks.Ctx, &rect);
+    }
+
+    public void textInput(SceneTextInput r)
+    {
+        fixed (byte* text = Utf8(r.text))
+        {
+            var request = new Abi.TextInput
+            {
+                StructSize = (uint)sizeof(Abi.TextInput), SessionId = r.sessionId, Revision = r.revision, Layout = r.layout, Action = r.action,
+                SelectionStart = r.selectionStart, SelectionEnd = r.selectionEnd, Text = text,
+            };
+            lock (_lock)
+                if (!_closed) callbacks.TextInput(callbacks.Ctx, &request);
+        }
     }
 
     /// <summary>Logs the exception; returns TVS_ERR_FAILED.</summary>

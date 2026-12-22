@@ -8,9 +8,9 @@
  *
  * THREADS
  *   GL thread      DALi's render thread, with the EGL context current. Every tvs_* function except
- *                  tvs_abi_version runs here, one at a time, never nested. It is not the UI thread and not
+ *                  tvs_abi_version and tvs_app_event runs here, one at a time, never nested. It is not the UI thread and not
  *                  a thread the scene created. Everything the scene does in a call blocks the frame.
- *   Any thread     tvs_abi_version, and every callback into the host. Callbacks return at once: the host
+ *   Any thread     tvs_abi_version, tvs_app_event, and every callback into the host. Callbacks return at once: the host
  *                  copies the arguments and does the work later on its own UI thread. A callback made from
  *                  inside a tvs_* call never calls back into the scene before that call has returned.
  *   After a tvs_dispose has returned, the scene must make no more callbacks: stop its threads first.
@@ -37,6 +37,11 @@
  *          an earlier stream reaches the new one, and the state's command_id and seek_id say nothing);
  *        - return 2 from tvs_abi_version and expect abi_version 2 in tvs_init.
  *      A host of version 2 also runs a scene of version 1: it passes that version in tvs_init, and the longer structs.
+ *   3  Text from the TV's keyboard (tvs_text_input), the app being hidden, shown and short of memory (tvs_app_event), and
+ *      in tvs_init_params the TV's name, its time zone and a key for secrets. "Since 3" marks them. A scene has to:
+ *        - export tvs_text_input_changed and tvs_app_event;
+ *        - return 3 from tvs_abi_version and expect abi_version 3 in tvs_init.
+ *      A host of version 3 also runs scenes of versions 1 and 2, and does not look for the new functions in them.
  */
 #ifndef TVSCENE_H
 #define TVSCENE_H
@@ -48,7 +53,7 @@
 extern "C" {
 #endif
 
-#define TVS_ABI_VERSION 2
+#define TVS_ABI_VERSION 3
 
 #if defined(__GNUC__)
 #define TVS_EXPORT __attribute__((visibility("default")))
@@ -124,6 +129,30 @@ typedef struct {
     int32_t x, y, width, height;
 } tvs_video_rect;
 
+/* Since 3: what the TV's keyboard looks like. */
+typedef enum { TVS_TEXT_PLAIN = 0, TVS_TEXT_URL = 1, TVS_TEXT_PASSWORD = 2, TVS_TEXT_NUMBER = 3 } tvs_text_layout;
+/* Since 3: what its action key says. */
+typedef enum { TVS_ACTION_DONE = 0, TVS_ACTION_GO = 1, TVS_ACTION_SEARCH = 2, TVS_ACTION_NEXT = 3 } tvs_text_action;
+
+/* Since 3. Shows the TV's keyboard for a text field, changes the field's text, or hides the keyboard.
+ *
+ * KEYS  While the keyboard shows, it gets the remote's keys, and the scene gets none but Exit. A key that is held
+ *       meanwhile stays with whoever got its down: the scene still gets the up of the key that opened the keyboard, and
+ *       never an up without a down. Back closes the keyboard and is not seen by the scene.
+ * ENDS  A session ends with TVS_TEXT_CLOSED, with a request for another session, or with session_id 0. A request that
+ *       comes after the user has closed its session is dropped, so it cannot bring the keyboard back. */
+typedef struct {
+    uint32_t struct_size;
+    int32_t session_id; /* one use of the keyboard, counted up from 1; 0 hides it, and then nothing else counts */
+    int32_t revision;   /* counted up from 1 within a session: again with the same session_id when the scene changed the
+                           text or the selection. Not for what tvs_text_input_changed brought. */
+    int32_t layout;     /* tvs_text_layout; stays for the session, as does action */
+    int32_t action;     /* tvs_text_action */
+    int32_t selection_start, selection_end; /* in UTF-16 units, start <= end; equal: the cursor */
+    uint32_t reserved;
+    const char *text; /* the whole text, one line */
+} tvs_text_input;
+
 typedef struct {
     uint32_t struct_size;
     uint32_t reserved;
@@ -136,9 +165,13 @@ typedef struct {
     /* Commands run in the order they were given. The outcome arrives through tvs_player_state_changed. */
     void (*player_command)(void *ctx, const tvs_player_command *command);
     void (*video_rect)(void *ctx, const tvs_video_rect *rect);
+    /* Since 3. The newest request counts. The answers arrive through tvs_text_input_changed. */
+    void (*text_input)(void *ctx, const tvs_text_input *request);
 } tvs_host_callbacks;
 
 /* ---- host -> scene ---- */
+
+#define TVS_UTC_OFFSET_UNKNOWN INT32_MIN /* since 3 */
 
 /* Finds a GLES 3 or EGL function by name (eglGetProcAddress), or returns NULL. GL thread only. */
 typedef void *(*tvs_get_proc_address)(const char *name);
@@ -155,6 +188,15 @@ typedef struct {
     const char *data_dir;  /* the app's private, persistent directory, without a trailing slash */
     const char *cache_dir; /* may be emptied by the system */
     const char *locale;    /* BCP 47, e.g. "de-AT" */
+    /* Since 3, to the end. */
+    const char *device_name; /* what the owner calls the TV, else its model; NULL if unknown */
+    const char *time_zone;   /* IANA name, e.g. "Europe/Vienna"; NULL: the scene looks it up itself */
+    /* Random bytes that only this installation of the app has, the same at every start, to encrypt what is in data_dir.
+     * NULL if the TV cannot keep them; it may do so at one start and not at the next. */
+    const uint8_t *storage_key;
+    int32_t storage_key_size;
+    int32_t utc_offset_minutes; /* local time minus UTC now, summer time included, in case the scene has no data for
+                                   time_zone; TVS_UTC_OFFSET_UNKNOWN if the TV does not say */
 } tvs_init_params;
 
 typedef struct {
@@ -263,6 +305,30 @@ typedef struct {
     int32_t error_kind; /* tvs_error_kind */
 } tvs_player_state;
 
+/* Since 3. */
+typedef enum {
+    TVS_TEXT_CHANGED = 0, /* the text or the cursor */
+    TVS_TEXT_ACTION = 1,  /* the action key was pressed. The keyboard stays until the scene hides it. */
+    TVS_TEXT_CLOSED = 2   /* the user closed the keyboard, or the TV has none to show: the session is over */
+} tvs_text_event;
+
+/* Since 3. The whole state of the field, with every event. */
+typedef struct {
+    uint32_t struct_size;
+    int32_t session_id;
+    int32_t revision; /* the newest request it includes. With an older one, the text is from before the scene changed it. */
+    int32_t event;    /* tvs_text_event */
+    int32_t selection_start, selection_end; /* in UTF-16 units, start <= end */
+    const char *text;
+} tvs_text_input_state;
+
+/* Since 3. */
+typedef enum {
+    TVS_APP_HIDDEN = 1, /* another app or the TV's menu is in front. The system may end the app now, without tvs_dispose. */
+    TVS_APP_SHOWN = 2,
+    TVS_APP_LOW_MEMORY = 3 /* also while hidden */
+} tvs_app_event_type;
+
 /* Any thread, before anything else. Returns TVS_ABI_VERSION. The host refuses a version it does not know. */
 TVS_EXPORT uint32_t tvs_abi_version(void);
 
@@ -285,6 +351,16 @@ TVS_EXPORT int32_t tvs_key_event_received(tvs_scene *scene, const tvs_key_event 
 /* GL thread, before a frame. Only the newest state is delivered: states between two frames are skipped. */
 TVS_EXPORT int32_t tvs_player_state_changed(tvs_scene *scene, const tvs_player_state *state);
 
+/* Since 3. GL thread, before a frame and before a key, in the order they happened. Of several TVS_TEXT_CHANGED in a row
+ * only the newest arrives. States of a session that the scene has ended may still come: drop them. */
+TVS_EXPORT int32_t tvs_text_input_changed(tvs_scene *scene, const tvs_text_input_state *state);
+
+/* Since 3. Any thread, unlike the others: the GL thread may stand still while the app is hidden. So it can come during
+ * another call, and the scene has to take turns; it may wait for a frame that is being drawn, but for nothing longer.
+ * What has to happen before the app stops, such as saving, starts before it returns. Not called during tvs_init and
+ * tvs_dispose. A scene starts out shown. */
+TVS_EXPORT int32_t tvs_app_event(tvs_scene *scene, int32_t type);
+
 /* GL thread, context still current. Frees the scene and its GL objects. No callbacks after it returns.
  * If the process is ending, the host may not get the chance to call it. */
 TVS_EXPORT void tvs_dispose(tvs_scene *scene);
@@ -304,8 +380,13 @@ TVS_SIZE(tvs_player_command, 56, 56);
 TVS_ASSERT(offsetof(tvs_player_command, command_id) == 40, "tvs_player_command changed for version 1");
 TVS_ASSERT(offsetof(tvs_player_state, command_id) == (sizeof(void *) == 4 ? 88 : 104), "tvs_player_state changed for version 1");
 TVS_SIZE(tvs_video_rect, 24, 24);
-TVS_SIZE(tvs_host_callbacks, 32, 56);
-TVS_SIZE(tvs_init_params, 44, 64);
+TVS_SIZE(tvs_host_callbacks, 36, 64);
+TVS_SIZE(tvs_init_params, 64, 96);
+/* As above, for version 2. */
+TVS_ASSERT(offsetof(tvs_host_callbacks, text_input) == (sizeof(void *) == 4 ? 32 : 56), "tvs_host_callbacks changed for version 2");
+TVS_ASSERT(offsetof(tvs_init_params, device_name) == (sizeof(void *) == 4 ? 44 : 64), "tvs_init_params changed for version 2");
+TVS_SIZE(tvs_text_input, 36, 40);
+TVS_SIZE(tvs_text_input_state, 28, 32);
 TVS_SIZE(tvs_resize_params, 16, 16);
 TVS_SIZE(tvs_frame_params, 24, 24);
 TVS_SIZE(tvs_key_event, 32, 32);

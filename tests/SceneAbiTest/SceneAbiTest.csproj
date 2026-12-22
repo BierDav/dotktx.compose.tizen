@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/QuayTv/Host/TextInput.cs" />
     <ProjectReference Include="../../src/TvScene/TvScene.csproj" />
   </ItemGroup>
 

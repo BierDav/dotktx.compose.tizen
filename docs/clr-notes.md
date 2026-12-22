@@ -30,8 +30,32 @@ which are open-source Tizen and not Samsung's TV build.
 - No float is passed by value, so a call is the same for both ARM calling conventions. tests/SceneAbiTest passes on arm64,
   x86-64 and Tizen 9.0 under QEMU.
 - The numbers of `RemoteKey` are those of `tvs_key`; the test checks both ends of the enum.
+- A host of version 3 runs scenes of versions 1 and 2: structs only grow at the end and carry their size, and the host does
+  not call or expect what the scene's version lacks. CI builds the stubs of the old versions from git and runs all three.
+- `tvs_app_event` is the only function for any thread. The GL thread may stand still while the app is hidden, but an app has
+  to save its state then. It returns when the scene has reacted, so the host must not hold a lock that a frame needs.
 - A NativeAOT scene puts a second .NET runtime into the process. Both install handlers for SIGSEGV and for the signal
   that suspends threads. See "Two .NET runtimes in one process" below.
+
+## The TV's keyboard
+
+Read in TizenFX 12 and DALi 2.3.45, and tried only against a fake keyboard (tests/SceneAbiTest/FakeTextField.cs). The
+Keyboard page of ComposeScene.tpk is for trying it on a TV; the line at the bottom says what the TV reports.
+
+- A NUI app gets the keyboard above its GL window through a text control. `InputMethodContext` alone can show it, but not
+  choose its layout or action key, because `ApplyOptions` is internal in TizenFX 12. So the host has an invisible `TextField`.
+  It needs a size, since DALi reports changed text when it lays the control out. Its `MaxLength` is 50 unless set.
+- Order of a key: the window's `InterceptKeyEvent`, the focused control (first the keyboard, then `View.KeyEvent`, then the
+  control itself), and `Window.KeyEvent` only for what is left. A focused `TextField` takes most keys, but arrows at the
+  ends of its text come through. So `ComposeHost` decides in `InterceptKeyEvent` who owns a key (`TextInput.IsForScene`):
+  whoever got the press also gets its repeats and its release, or the OK that opens the keyboard would type on it.
+- The keyboard options are only applied when the control gains the focus, which also shows the keyboard. Another field means
+  giving the focus up and taking it again.
+- DALi counts characters in code points, C# and Kotlin in UTF-16 units; `CodePoints` converts.
+- The host cannot find out which part of the text is still being composed, so the ABI has no composing range.
+- According to Samsung's guide for web apps, the keyboard's Done arrives as the key `Select` and Cancel as `Cancel`. Whether
+  that holds for .NET apps only a TV can tell. `Return` and Back work, too.
+- `SecureRepository` refuses to save over an existing alias, and `Save` needs a `Policy`.
 
 ## Building
 
@@ -113,9 +137,9 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 
 ## Skia from Kotlin (kotlin/SkiaScene, samples/SkiaScene)
 
-- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81 and .82, whose imports are the same) and `libskiko-linux-armel.so` match: all 965 imported functions are
+- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81 to .89, whose imports are the same) and `libskiko-linux-armel.so` match: all 965 imported functions are
   exported, and both come from the same skiko sources (Skia m159), although the versions in their names differ. Their
-  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-perf-deps`.
+  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-scene-deps-89`.
 - `DirectPInvoke` for `skiko` plus linking against `libskiko.so` makes a missing function a build error. `libtvscene.so` finds
   the library beside itself (RUNPATH `$ORIGIN`).
 - `org_jetbrains_skiko_clr_GLInterface_makeAssembled` takes the host's `tvs_get_proc_address` as it is. skiko's Kotlin API has
@@ -145,8 +169,15 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
   100 KB that a drawn frame allocates comes from there.
 - Keys: the UI gets every key first. What it leaves of the arrows moves the focus. Back that it leaves goes to
   `navigationevent` when released, which is what `NavigationBackHandler` and dialogs listen to, and otherwise to the host.
-- `ClrComposeHost` (build 81) moves the focus with an arrow in the main screen even while a dialog or popup is open. Until
-  that is fixed, a dialog's content needs `moveFocusHere()` of `DemoScreen.kt`.
+- Text fields need build 85 or newer; before, they threw on first use. The focus alone does not open the TV's keyboard,
+  because it covers the screen and takes the arrows, so nobody could move past a field. OK does. While it is closed, arrows
+  leave the field instead of moving its cursor. The action key runs the field's keyboard action one frame later, when the
+  app has the newest text, and closes the keyboard unless the action moves on to the next field.
+- An app may refuse or change what is typed. If the field still differs from the keyboard's text after 0.2 s, the keyboard
+  gets the field's. Each such change has a revision, and what was typed before it is ignored.
+- `LocalSoftwareKeyboardController.show()` does not reach the keyboard in this Compose, `hide()` does.
+- The app's life arrives as the lifecycle: hidden is CREATED, shown is RESUMED. An `ON_PAUSE` observer has run when the
+  host's call returns. While hidden, no frames come, so `Dispatchers.Main` runs on pool threads, one block at a time.
 - When a scene is disposed, a garbage collection runs before Skia's context closes. Otherwise the last screen's textures and
   about 40 objects per scene wait for the next full collection.
 - A panel that takes the focus must give it back itself when it closes; a `Dialog` does that by itself.

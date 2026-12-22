@@ -40,7 +40,7 @@ jobs:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           cd kotlin/packages
-          gh release download ci-clr-perf-deps -R $GITHUB_REPOSITORY
+          gh release download ci-clr-scene-deps-89 -R $GITHUB_REPOSITORY
           sha256sum -c --quiet SHA256SUMS
       - run: |
           s=${{ matrix.scene }}
@@ -62,6 +62,8 @@ jobs:
             cat out/resources/Perf/build.txt
           fi
           dotnet build kotlin/${s}SceneTest -c Release -o out/${s}Test
+          # For apps with a scene of their own; higher than tizen-player.yml's 0.1.0, which has version 2 of the ABI.
+          if [ $s = Skia ]; then dotnet pack kotlin/SceneApi -c Release -o out/packages -p:PackageVersion=0.3.0-bierdav.${{ github.run_number }} -p:IsPackable=true; fi
       - uses: actions/upload-artifact@v4
         with: { name: "kotlin-${{ matrix.scene }}", path: out }
 
@@ -110,18 +112,20 @@ jobs:
           cp skiko/x64/libskiko.so out/ComposeJitTest/
           export DOTNET_ROLL_FORWARD=LatestPatch; T="timeout 500 dotnet out/ComposeJitTest/ComposeSceneTest.dll -"
           $T memory 1080 30 >memory.txt 2>&1 & m=$!
+          $T keyboard 1080 >keyboard.txt 2>&1 & k=$!
           code=0; $T ui 1080 || code=1
-          wait $m || code=1
-          cat memory.txt; exit $code
+          wait $k || code=1; wait $m || code=1
+          cat keyboard.txt memory.txt; exit $code
       - name: Test in .NET 6
         if: matrix.scene == 'Compose' && !cancelled()
         run: |
           export DOTNET_ROLL_FORWARD=LatestPatch; T="timeout 500 dotnet out/ComposeTest/ComposeSceneTest.dll out/x64/libtvscene.so"
           $T memory 1080 30 >memory.txt 2>&1 & m=$!
           $T contexts 1080 >contexts.txt 2>&1 & c=$!
+          $T keyboard 1080 pictures >keyboard.txt 2>&1 & k=$!
           code=0; $T ui 1080 pictures || code=1
-          wait $c || code=1; wait $m || code=1
-          cat contexts.txt memory.txt; exit $code
+          wait $k || code=1; wait $c || code=1; wait $m || code=1
+          cat keyboard.txt contexts.txt memory.txt; exit $code
       - name: Test in .NET 6
         if: matrix.scene == 'Perf'
         run: DOTNET_ROLL_FORWARD=LatestPatch timeout 900 dotnet out/PerfTest/PerfSceneTest.dll out/x64/libtvscene.so 1080 17 pictures 3
@@ -256,9 +260,10 @@ jobs:
           # A frame of 1080 lines takes softpipe 6 s under QEMU.
           $T memory 135 10 >memory.txt 2>&1 & m=$!
           $T contexts 270 >contexts.txt 2>&1 & c=$!
+          $T keyboard 270 $PWD/pictures >keyboard.txt 2>&1 & k=$!
           code=0; time $T ui 540 $PWD/pictures || code=1
-          wait $c || code=1; wait $m || code=1
-          cat contexts.txt memory.txt; exit $code
+          wait $k || code=1; wait $c || code=1; wait $m || code=1
+          cat keyboard.txt contexts.txt memory.txt; exit $code
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures-armel-${{ matrix.scene }}", path: pictures }

@@ -24,12 +24,18 @@ internal static unsafe class Program
         NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (_, _, _) => NativeLibrary.Load(args[0]));
         Console.WriteLine($".NET {Environment.Version}, {RuntimeInformation.RuntimeIdentifier}, {RuntimeInformation.ProcessArchitecture}");
 
-        // The host also runs scenes of version 1, which lack some of this.
-        var v2 = ((delegate* unmanaged[Cdecl]<uint>)NativeLibrary.GetExport(NativeLibrary.Load(args[0]), "tvs_abi_version"))() == 2;
-        Console.WriteLine(v2 ? "a scene of version 2" : "a scene of version 1");
-        var scene = new NativeScene(new Services(), "/data/app", "/cache/ä", "de-AT");
+        // The host also runs older scenes, which lack some of this.
+        var version = ((delegate* unmanaged[Cdecl]<uint>)NativeLibrary.GetExport(NativeLibrary.Load(args[0]), "tvs_abi_version"))();
+        bool v2 = version >= 2, v3 = version >= 3;
+        Console.WriteLine($"a scene of version {version}");
+        if (args.Length > 1) Check($"it is the version {args[1]} this run is for", version == uint.Parse(args[1]));
+        var key = Enumerable.Range(200, 32).Select(i => (byte)i).ToArray();
+        var scene = new NativeScene(new Services(), "/data/app", "/cache/ä", "de-AT", new SceneDevice("Fernseher Küche", "Europe/Vienna", key, -90));
+        scene.AppEvent(AppEvent.LowMemory);
+        Expect(Seen); // there is no scene yet
         scene.Init(Surface(1920, 1080), 2f);
-        Expect(Seen, "log 1 stub: init 1920x1080 density 2.00 data /data/app cache /cache/ä locale de-AT");
+        Expect(Seen, "log 1 stub: init 1920x1080 density 2.00 data /data/app cache /cache/ä locale de-AT",
+            v3 ? "log 1 stub: device Fernseher Küche time zone Europe/Vienna key 32 bytes, first 200 last 231 offset -90" : "");
         scene.Init(Surface(1920, 1080), 2f);
         Expect(Seen); // same size: not a resize
         scene.Init(Surface(1280, 720), 1.5f);
@@ -80,18 +86,45 @@ internal static unsafe class Program
         scene.OnKey(Key(RemoteKey.Info, RemoteKeyAction.Down, "XF86Info", 6));
         Expect(Seen, "log 1 stub: key 6 action 1 repeat 0 at 5 XF86Back", "log 1 stub: key 33 action 0 repeat 0 at 6 XF86Info");
 
+        // ---- since version 3; an older scene hears nothing of it ----
+        scene.OnKey(Key(RemoteKey.Red, RemoteKeyAction.Down, "XF86Red", 7));
+        Expect(Seen, "log 1 stub: key 29 action 0 repeat 0 at 7 XF86Red", v3 ? "text 1 revision 1 Url Go 8-9 https://ä" : "");
+        void Text(int session, TextInputEvent e, string text) => scene.SetTextInputState(new TextInputState(session, 1, e, 1, 2, text));
+        Text(1, TextInputEvent.Changed, "never seen");
+        Text(1, TextInputEvent.Changed, "no");
+        Expect(Seen);
+        scene.Render(Surface(1280, 720), 5_032_000_000);
+        Expect(Seen, v3 ? new[] { "log 1 stub: text session 1 revision 1 event 0 selection 1-2 no", "text 1 revision 2 Url Go 3-3 yes" } : Array.Empty<string>());
+        Text(1, TextInputEvent.Changed, "replaced by the action");
+        Text(1, TextInputEvent.Action, "Ü😀");
+        Text(1, TextInputEvent.Closed, "stays");
+        Text(2, TextInputEvent.Changed, "stays, too");
+        scene.OnKey(Key(RemoteKey.Up, RemoteKeyAction.Down, "Up", 8));
+        Expect(Seen, (v3 ? new[] { "log 1 stub: text session 1 revision 1 event 1 selection 1-2 Ü😀", "text 0 revision 0 Plain Done 0-0 ",
+            "log 1 stub: text session 1 revision 1 event 2 selection 1-2 stays", "log 1 stub: text session 2 revision 1 event 0 selection 1-2 stays, too" } : Array.Empty<string>())
+            .Append("log 1 stub: key 1 action 0 repeat 0 at 8 Up").ToArray());
+        // From another thread, while this one is not drawing.
+        var other = new Thread(() => { scene.AppEvent(AppEvent.Hidden); scene.AppEvent(AppEvent.LowMemory); scene.AppEvent(AppEvent.Shown); });
+        other.Start();
+        other.Join();
+        Expect(Seen, v3 ? new[] { "log 1 stub: app event 1", "log 1 stub: app event 3", "log 1 stub: app event 2" } : Array.Empty<string>());
+
         // Exit comes from a thread the stub made; dispose waits for it.
         scene.OnKey(Key(RemoteKey.Right, RemoteKeyAction.Down, "Right", 7));
         scene.OnKey(Key(RemoteKey.Enter, RemoteKeyAction.Down, "Return", 8));
         var uiThread = Environment.CurrentManagedThreadId;
         scene.Dispose();
         lock (Seen) Check("exit came from another thread", Seen.Any(s => s.StartsWith("exit on ") && s != $"exit on {uiThread}"));
-        Expect(Seen.TakeLast(1).ToList(), "log 1 stub: dispose after 2 frames");
+        Expect(Seen.TakeLast(v3 ? 2 : 1).ToList(), "log 1 stub: dispose after 3 frames", v3 ? "text 0 revision 0 Plain Done 0-0 " : "");
 
-        // A lost GL context: the same object starts over.
+        // A lost GL context: the same object starts over. The app went into the background meanwhile.
+        scene.AppEvent(AppEvent.Hidden);
         scene.Init(Surface(1920, 1080), 2f);
+        lock (Seen) Check("a new scene hears that the app is hidden", !v3 || Seen.Last() == "log 1 stub: app event 1");
         Check("it starts over", scene.Render(Surface(1920, 1080), 1));
         scene.Dispose();
+
+        TextInputTest.Run(Check);
 
         Console.WriteLine(_failures == 0 ? "scene ABI test passed" : $"{_failures} checks failed");
         return _failures == 0 ? 0 : 1;
@@ -130,6 +163,7 @@ internal static unsafe class Program
         public void Exit() => Add($"exit on {Environment.CurrentManagedThreadId}");
         public void OpenBrowser(string url) => Add($"browser {url}");
         public void Player(PlayerCommand c) => Add($"player {c.Type} {c.Url} at {c.PositionMs} request {c.RequestId} track {c.Track} value {c.Value} flag {c.Flag} command {c.CommandId} headers {c.Headers?.Replace('\n', '|')}");
+        public void TextInput(TextInputRequest r) => Add($"text {r.SessionId} revision {r.Revision} {r.Layout} {r.Action} {r.SelectionStart}-{r.SelectionEnd} {r.Text}");
         public void SetVideoRect(VideoRect r) => Add($"video {r.Mode} {r.X} {r.Y} {r.Width} {r.Height}");
     }
 

@@ -5,12 +5,15 @@ import System.GC
 import System.Threading.Monitor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.host.ClrComposeHost
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.text.input.PlatformTextInputService
 import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ClrMainDispatcher
 import androidx.lifecycle.Lifecycle
@@ -18,19 +21,48 @@ import androidx.navigationevent.NavigationEventInput
 import org.jetbrains.skia.Canvas
 import dotktx.compose.tizen.player.TvPlayers
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import tvscene.SceneEnvironment
 import tvscene.SceneKey
 import tvscene.ScenePlayerState
+import tvscene.SceneTextInputState
 import tvscene.skia.SkiaContent
+
+private const val APP_HIDDEN = 1
+private const val APP_SHOWN = 2
+private const val APP_LOW_MEMORY = 3
 
 /**
  * Runs a Compose UI. Everything happens on the GL thread: the host's calls, composition, layout, drawing, and what
  * `Dispatchers.Main` gets, which waits in a queue for the next frame call.
  *
+ * Except when the app is hidden, because the GL thread may stand still then. So the main thread is whichever thread has the
+ * turn: the host's thread while it reports that, and a pool thread for what `Dispatchers.Main` gets until the app shows
+ * again. The UI hears of it through its lifecycle, which goes to CREATED and back to RESUMED, so an `ON_PAUSE` observer runs
+ * before the system may stop the app.
+ *
  * A frame is only drawn when something visible changed.
+ *
+ * @param onLowMemory the app should empty its caches; perhaps while it is hidden
  */
-class ComposeContent(private val env: SceneEnvironment, content: @Composable () -> Unit) : SkiaContent {
+class ComposeContent(
+    private val env: SceneEnvironment,
+    private val onLowMemory: () -> Unit = {},
+    content: @Composable () -> Unit,
+) : SkiaContent {
+    private val turn = Any()
+
+    @Volatile
+    private var mainThread = Environment.CurrentManagedThreadId
+
+    @Volatile
+    private var hidden = false
+    private var disposed = false
     private val work = WorkQueue()
+    private val textInput = TvTextInput(env.host)
+    private var opening = false
     private val owner = DefaultArchitectureComponentsOwner(enforceMainThread = false)
     private val back = BackInput()
     private val host: ClrComposeHost
@@ -46,25 +78,86 @@ class ComposeContent(private val env: SceneEnvironment, content: @Composable () 
     init {
         TvPlayers.attach(env.host)
         // For each scene anew: after a loss of the GL context the thread may be another one.
-        val thread = Environment.CurrentManagedThreadId
-        ClrMainDispatcher.install({ work.post(it) }) { Environment.CurrentManagedThreadId == thread }
+        ClrMainDispatcher.install({ post(it) }) { Environment.CurrentManagedThreadId == mainThread }
         owner.setLifecycleState(Lifecycle.State.RESUMED)
         owner.navigationEventDispatcher.addInput(back)
-        host = ClrComposeHost({ work.post(it) }, env.width, env.height, env.density, TvPlatform(owner)) { invalid = true }
+        host = ClrComposeHost({ post(it) }, env.width, env.height, env.density, TvPlatform(owner, textInput)) { invalid = true }
         host.setContent(content)
     }
 
+    /** Waits for the turn, and makes this the main thread. Returns the one before, for [leave]. */
+    private fun enter(): Int {
+        Monitor.Enter(turn)
+        val before = mainThread
+        mainThread = Environment.CurrentManagedThreadId
+        return before
+    }
+
+    private fun leave(before: Int) {
+        mainThread = before
+        Monitor.Exit(turn)
+    }
+
+    private fun post(block: () -> Unit) {
+        work.post(block)
+        if (hidden) Dispatchers.Default.dispatch(EmptyCoroutineContext, Runnable { workWhileHidden() })
+    }
+
+    private fun workWhileHidden() {
+        val before = enter()
+        try {
+            if (hidden && !disposed) work.run()
+        } catch (e: Throwable) {
+            env.host.log(3, "while hidden: ${e.stackTraceToString()}")
+        } finally {
+            leave(before)
+        }
+    }
+
+    override fun appEvent(event: Int) {
+        val before = enter()
+        try {
+            if (disposed) return
+            when (event) {
+                APP_HIDDEN -> {
+                    hidden = true
+                    owner.setLifecycleState(Lifecycle.State.CREATED)
+                    work.run()
+                }
+                APP_SHOWN -> {
+                    hidden = false
+                    owner.setLifecycleState(Lifecycle.State.RESUMED)
+                    redraw = true
+                }
+                APP_LOW_MEMORY -> onLowMemory()
+            }
+        } finally {
+            leave(before)
+        }
+    }
+
     override fun resize(width: Int, height: Int, density: Float) {
-        host.scene.density = Density(density)
-        host.resize(width, height)
-        redraw = true
+        val before = enter()
+        try {
+            host.scene.density = Density(density)
+            host.resize(width, height)
+            redraw = true
+        } finally {
+            leave(before)
+        }
     }
 
     override fun draw(canvas: Canvas, timeNanos: Long): Boolean {
-        count.begin()
-        val drawn = drawIfChanged(canvas, timeNanos)
-        count.end(drawn)
-        return drawn
+        val before = enter()
+        try {
+            count.begin()
+            val drawn = drawIfChanged(canvas, timeNanos)
+            textInput.frame(timeNanos)
+            count.end(drawn)
+            return drawn
+        } finally {
+            leave(before)
+        }
     }
 
     private fun drawIfChanged(canvas: Canvas, timeNanos: Long): Boolean {
@@ -82,29 +175,85 @@ class ComposeContent(private val env: SceneEnvironment, content: @Composable () 
         return true
     }
 
+    override fun textInput(state: SceneTextInputState) {
+        val before = enter()
+        try {
+            textInput.changed(state)
+        } finally {
+            leave(before)
+        }
+    }
+
     override fun key(event: SceneKey): Boolean {
+        val before = enter()
+        try {
+            return useKey(event)
+        } finally {
+            leave(before)
+        }
+    }
+
+    private fun useKey(event: SceneKey): Boolean {
         if (event.key == KEY_INFO && event.action == 0 && !event.isRepeat) env.host.log(1, count.report())
         val key = composeKey(event.key) ?: return false
         val down = event.action == 0
+        if (key == Key.Enter && (opening || down && !event.isRepeat && textInput.canOpen)) {
+            opening = down
+            // On the release: from then on the keyboard gets the keys.
+            if (!down) textInput.open()
+            return true
+        }
+        // A text field would only move its cursor. That is what the keyboard is for; here the arrows leave the field.
+        // takeFocus searches from the field that has the focus, in its dialog too. Its moveFocus is internal.
+        val direction = if (textInput.canOpen) direction(key) else null
+        if (direction != null && down && host.scene.focusManager.takeFocus(direction)) return true
         val used = host.sendKey(key.keyCode, down)
         // As on Android: the UI sees Back as a key first, and going back happens when it is released.
         if (key != Key.Back || used) return used
         return if (down) back.hasHandler else back.complete()
     }
 
-    override fun playerState(state: ScenePlayerState) = TvPlayers.deliver(state)
+    override fun playerState(state: ScenePlayerState) {
+        val before = enter()
+        try {
+            TvPlayers.deliver(state)
+        } finally {
+            leave(before)
+        }
+    }
 
     override fun dispose() {
-        host.close()
-        TvPlayers.detach()
-        owner.setLifecycleState(Lifecycle.State.DESTROYED)
-        owner.navigationEventDispatcher.dispose()
-        work.run() // what the closing has cancelled
+        val before = enter()
+        try {
+            disposed = true
+            host.close()
+            TvPlayers.detach()
+            owner.setLifecycleState(Lifecycle.State.DESTROYED)
+            owner.navigationEventDispatcher.dispose()
+            work.run() // what the closing has cancelled
+        } finally {
+            leave(before)
+        }
     }
 }
 
+private fun direction(key: Key): FocusDirection? = when (key) {
+    Key.DirectionUp -> FocusDirection.Up
+    Key.DirectionDown -> FocusDirection.Down
+    Key.DirectionLeft -> FocusDirection.Left
+    Key.DirectionRight -> FocusDirection.Right
+    else -> null
+}
+
 /** The owners a UI finds through its composition locals. Each scene has its own; the default ones are global. */
-private class TvPlatform(override val architectureComponentsOwner: PlatformArchitectureComponentsOwner) : PlatformContext.Empty()
+private class TvPlatform(
+    override val architectureComponentsOwner: PlatformArchitectureComponentsOwner,
+    private val textInput: TvTextInput,
+) : PlatformContext.Empty() {
+    override val textInputService: PlatformTextInputService get() = textInput
+
+    override suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing = textInput.start(request)
+}
 
 /** The remote's Back for `NavigationBackHandler`, dialogs and navigation. */
 private class BackInput : NavigationEventInput() {

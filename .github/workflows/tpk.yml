@@ -3,6 +3,8 @@ name: tpk
 on:
   push:
     branches: [clr/host, clr/player, main]
+  pull_request:
+    paths: ["native/**", "src/TvScene/**", "src/QuayTv/**", "tests/SceneAbiTest/**", ".github/workflows/tpk.yml"]
   workflow_dispatch:
 
 permissions:
@@ -36,20 +38,21 @@ jobs:
           native/stub/build.sh native/stub/out/armel armel
           native/stub/build.sh native/stub/out/x64 x64
           readelf -h native/stub/out/armel/libtvscene.so | grep -q 'soft-float ABI'
-          # The stub as it was with version 1 of the ABI, which the host still has to run.
-          mkdir /tmp/v1 && git archive 51c0749 native | tar -x -C /tmp/v1
-          /tmp/v1/native/stub/build.sh native/stub/out/armel-v1 armel
-          /tmp/v1/native/stub/build.sh native/stub/out/x64-v1 x64
+          # The stub as it was with versions 1 and 2 of the ABI, which the host still has to run.
+          for old in v1:51c0749 v2:f579327; do
+            v=${old%:*}; mkdir /tmp/$v && git archive ${old#*:} native | tar -x -C /tmp/$v
+            for a in armel x64; do /tmp/$v/native/stub/build.sh native/stub/out/$a-$v $a; done
+          done
           dotnet build tests/SceneAbiTest -c Release
       - name: Test on x86-64
         run: |
-          for v in x64 x64-v1; do dotnet tests/SceneAbiTest/bin/Release/net6.0/SceneAbiTest.dll "$PWD/native/stub/out/$v/libtvscene.so"; done
+          for v in x64:3 x64-v2:2 x64-v1:1; do dotnet tests/SceneAbiTest/bin/Release/net6.0/SceneAbiTest.dll "$PWD/native/stub/out/${v%:*}/libtvscene.so" ${v#*:}; done
       - name: Test on Tizen 9.0's armel .NET
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
           tools/tizen9-armel/fetch.sh /tmp/tizen9
-          for v in armel armel-v1; do
-            timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/SceneAbiTest/bin/Release/net6.0/SceneAbiTest.dll" "$PWD/native/stub/out/$v/libtvscene.so"
+          for v in armel:3 armel-v2:2 armel-v1:1; do
+            timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/SceneAbiTest/bin/Release/net6.0/SceneAbiTest.dll" "$PWD/native/stub/out/${v%:*}/libtvscene.so" ${v#*:}
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -139,7 +142,7 @@ jobs:
 
   publish:
     needs: tpk
-    if: github.ref != 'refs/heads/clr/player'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/clr/player'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
