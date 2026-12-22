@@ -6,70 +6,143 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
 
 jobs:
-  tpk:
-    runs-on: ubuntu-latest
-    env:
-      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-      DOTNET_NOLOGO: "1"
+  # native/include/tvscene.h from both sides: the C# host against the C stub, on x86-64 and on Tizen 9.0's own
+  # armel .NET 6.0.9.
+  scene-abi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-
-      - name: Install the Tizen workload
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/tizen9/.rpms
+          key: tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}
+      - name: Build the stub and the test
         run: |
-          set -x
-          dotnet --info | head -20
-          echo "DOTNET_ROOT=$DOTNET_ROOT"
-          curl -sSL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o workload-install.sh
-          sudo bash workload-install.sh -d "$DOTNET_ROOT"
-          dotnet workload list
+          python3 -m venv /tmp/zig && /tmp/zig/bin/pip -q install ziglang==0.13.0
+          export ZIG="/tmp/zig/bin/python -m ziglang"
+          native/stub/build.sh native/stub/out/armel armel
+          native/stub/build.sh native/stub/out/x64 x64
+          readelf -h native/stub/out/armel/libtvscene.so | grep -q 'soft-float ABI'
+          dotnet build tests/SceneAbiTest -c Release
+      - name: Test on x86-64
+        run: dotnet tests/SceneAbiTest/bin/Release/net6.0/SceneAbiTest.dll "$PWD/native/stub/out/x64/libtvscene.so"
+      - name: Test on Tizen 9.0's armel .NET
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/SceneAbiTest/bin/Release/net6.0/SceneAbiTest.dll" "$PWD/native/stub/out/armel/libtvscene.so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libtvscene-stub-armel
+          path: native/stub/out/armel/libtvscene.so
 
-      - name: Fetch native libraries (skiko for armel)
+  # QuayTv.tpk shows the SkiaSharp test scene (or libtvscene.so, once a release provides it); QuayTv-stub.tpk drives
+  # the C stub through the ABI.
+  tpk:
+    needs: scene-abi
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - name: QuayTv
+          - name: QuayTv-stub
+            stub: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/tizen9/.rpms
+          key: tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}
+
+      - name: Fetch libskiko.so (soft-float armel)
+        if: ${{ !matrix.stub }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p native/armel
-          # libskiko.so for 32-bit ARM, built by the skiko-native-arm32 workstream.
-          if gh release download ci-clr-native-arm32 -R BierDav/skiko -p '*.so' -D native/armel --clobber; then
-            echo "skiko: $(ls native/armel)"
-          else
-            echo "::warning::BierDav/skiko release ci-clr-native-arm32 has no .so yet; the TPK ships without libskiko.so"
-          fi
-          ls -la native/armel
+          gh release download ci-clr-native-arm32 -R BierDav/skiko -p libskiko-linux-armel.so -O native/armel/libskiko.so --clobber
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.stub }}
+        with:
+          name: libtvscene-stub-armel
+          path: native/armel
+      - name: Check the native libraries
+        run: |
+          # Tizen 9.0 is soft-float with glibc 2.30; its loader refuses hard-float libraries.
+          for so in native/armel/*.so; do
+            readelf -h "$so" | grep -q 'soft-float ABI' || { echo "::error::$so is not soft-float"; exit 1; }
+            newest=$(readelf -V "$so" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+            echo "$so: $newest"
+            [ "$(printf '%s\nGLIBC_2.30\n' "$newest" | sort -V | tail -1)" = GLIBC_2.30 ] || { echo "::error::$so needs $newest"; exit 1; }
+          done
+
+      - name: Install the Tizen workload
+        working-directory: src/QuayTv
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
+          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
+          sudo chown -R "$USER" "$DOTNET_ROOT"
+          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+          dotnet workload list
 
       - name: Build the TPK
-        run: dotnet build src/QuayTv/QuayTv.csproj -c Release -p:VersionSuffix=bierdav.${{ github.run_number }}
+        working-directory: src/QuayTv
+        run: dotnet build QuayTv.csproj -c Release -p:VersionSuffix=bierdav.${{ github.run_number }}
 
-      - name: Collect the TPK
+      - name: Check the TPK
         run: |
-          mkdir -p out
-          find src/QuayTv/bin -name '*.tpk' -exec cp {} out/ \;
-          ls -la out
-          for t in out/*.tpk; do echo "== $t"; unzip -l "$t"; done
-          # Every native library we fetched must land in the TPK's lib/ (NativeLibraries.cs loads from there).
+          mkdir -p out app
+          tpk=out/${{ matrix.name }}.tpk
+          cp src/QuayTv/bin/Release/net6.0-tizen9.0/*.tpk "$tpk"
+          unzip -l "$tpk"
           for so in native/armel/*.so; do
-            [ -e "$so" ] || continue
-            unzip -l out/*.tpk | grep -q " lib/$(basename "$so")$" || { echo "::error::$(basename "$so") missing from the TPK's lib/"; exit 1; }
+            unzip -l "$tpk" | grep -q " lib/$(basename "$so")$" || { echo "::error::$(basename "$so") missing from the TPK's lib/"; exit 1; }
           done
-          unzip -l out/*.tpk | grep -q "bin/runtimes/tizen-armel/native/libSkiaSharp.so" || { echo "::error::no armel libSkiaSharp.so in the TPK"; exit 1; }
+          unzip -l "$tpk" | grep -q "bin/runtimes/tizen-armel/native/libSkiaSharp.so" || { echo "::error::no armel libSkiaSharp.so in the TPK"; exit 1; }
+          unzip -q "$tpk" -d app
+      - name: Compile its methods on Tizen 9.0's .NET
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          dotnet build tests/TizenCompileCheck -c Release -v q
+          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/TizenCompileCheck/bin/Release/net6.0/TizenCompileCheck.dll" \
+            "$PWD/app/bin/QuayTv.dll" "$PWD/app/bin/DotKtX.Compose.Tizen.Scene.dll"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: quaytv-tpk
+          name: ${{ matrix.name }}.tpk
           path: out/*.tpk
 
+  publish:
+    needs: tpk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*.tpk'
+          merge-multiple: true
       - name: Publish to release ci-clr-host
-        if: github.ref == 'refs/heads/clr/host' || github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view ci-clr-host -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create ci-clr-host -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
               --title "ci-clr-host" --notes "Rolling build of the Tizen TV host (unsigned TPK) from clr/host."
-          gh release upload ci-clr-host -R "$GITHUB_REPOSITORY" out/*.tpk --clobber
+          gh release upload ci-clr-host -R "$GITHUB_REPOSITORY" ./*.tpk --clobber

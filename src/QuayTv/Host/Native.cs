@@ -70,8 +70,9 @@ public static class NativeLibraries
             Log.Warn($"no app lib dir: {e.Message}");
         }
         AssemblyLoadContext.Default.ResolvingUnmanagedDll += Resolve;
-        // DllImport resolvers take precedence over the default probing for our own assembly.
-        NativeLibrary.SetDllImportResolver(typeof(NativeLibraries).Assembly, (name, asm, path) => Resolve(asm, name));
+        // DllImport resolvers take precedence over the default probing for our own assemblies.
+        foreach (var own in new[] { typeof(NativeLibraries).Assembly, typeof(NativeScene).Assembly })
+            NativeLibrary.SetDllImportResolver(own, (name, asm, path) => Resolve(asm, name));
         Log.Info($"native libs from {_appLib ?? "(none)"}: {string.Join(", ", ListAppLibs())}");
     }
 
@@ -83,6 +84,9 @@ public static class NativeLibraries
         }
         catch { return Array.Empty<string>(); }
     }
+
+    /// <summary>Whether the TPK ships lib/lib&lt;name&gt;.so.</summary>
+    public static bool Ships(string name) => _appLib != null && File.Exists(Path.Combine(_appLib, $"lib{name}.so"));
 
     private static IntPtr Resolve(Assembly asm, string name)
     {
