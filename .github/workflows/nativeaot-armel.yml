@@ -10,7 +10,10 @@ name: nativeaot-armel
 on:
   push:
     branches: [clr/aot]
-    paths: ["samples/kotlin-hello/**", "samples/AotProbe/**", "kotlin/**", "src/TvScene/**", "tests/SceneAbiTest/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/nativeaot-armel.yml"]
+    paths: &paths ["samples/kotlin-hello/**", "samples/AotProbe/**", "kotlin/**", "src/TvScene/**", "tests/SceneAbiTest/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/nativeaot-armel.yml"]
+  # Publishes nothing.
+  pull_request:
+    paths: *paths
   workflow_dispatch:
 
 permissions:
@@ -108,11 +111,11 @@ jobs:
             -p:TargetFrameworks=net10.0 -p:KotlinNet10Dir=$PWD/out/net10
           dotnet out/harness10/HelloKotlin.Harness.dll out/probes-jit.txt
       - run: dotnet build samples/kotlin-hello/HelloAot.Harness -c Release -o out/harness
-      - run: dotnet run --project samples/kotlin-hello/AotRoots -- out/net10 out/roots.rd.xml
+      - run: dotnet run --project samples/kotlin-hello/AotRoots -- out/net10 out/roots.rd.xml HelloKotlin
       # libtvscene.so (native/include/tvscene.h) in Kotlin, and its tests.
       - run: |
           dotnet build kotlin/DemoScene -c Release -o out/scene
-          dotnet run --project samples/kotlin-hello/AotRoots -- out/scene out/scene-roots.rd.xml
+          dotnet run --project samples/kotlin-hello/AotRoots -- out/scene out/scene-roots.rd.xml DemoScene
           dotnet build tests/SceneAbiTest -c Release -o out/scene-abi-test
           dotnet build kotlin/SceneLibTest -c Release -o out/scene-lib-test
       - uses: actions/upload-artifact@v4
@@ -306,6 +309,7 @@ jobs:
   # For other branches and repositories: the static libraries to link with, and libtvscene.so.
   publish:
     needs: [armel]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -396,6 +400,7 @@ jobs:
 
   tpk-publish:
     needs: [tpk-tizen9, tpk-sign]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
