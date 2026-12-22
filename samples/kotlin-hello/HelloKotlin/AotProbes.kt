@@ -75,6 +75,13 @@ object AotProbes {
             val doubles = mutableListOf(2.5, 0.5).apply { sortBy { it } }
             "${ints.toList()} $longs ${words.toList()} $doubles ${listOf('b', 'a').sortedDescending()}"
         },
+        // The app's own value types: their code only exists if AotRoots got the assembly's name.
+        "sorting enums" to {
+            val suits = listOf(Suit.SPADES, Suit.CLUBS, Suit.HEARTS)
+            val mutable = suits.toMutableList().apply { sortBy { it.name } }
+            val own = suits.toMutableList().apply { sortWith(compareByDescending { it.ordinal }) }
+            "${suits.sortedBy { it.name }} ${suits.sortedWith(compareBy { it.ordinal })} ${suits.toSet().sortedBy { it.name }} $mutable $own"
+        },
         "map delegates" to {
             val from = mapOf("count" to 3, "ratio" to 0.5, "label" to "x")
             val count: Int by from
