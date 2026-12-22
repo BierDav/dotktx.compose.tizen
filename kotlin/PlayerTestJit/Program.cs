@@ -7,7 +7,7 @@ using K = tvscene;
 
 Console.WriteLine($".NET {Environment.Version}");
 using var loop = new Loop();
-var scene = tvscene.playertest.PlayerTestKt.createPlayerTestScene(new K.SceneEnvironment(new Host(loop), new NoGl(), 0, 1920, 1080, 2, null, null, null, null, null, null, null));
+var scene = tvscene.playertest.PlayerTestKt.createPlayerTestScene(new K.SceneEnvironment(new Host(loop), new NoGl(), new NoResources(), 0, 1920, 1080, 2, null, null, null, null, null, null, null));
 // Only the newest state arrives, before a frame, as in NativeScene.
 ScenePlayerState? newest = null;
 loop.PlayerStateChanged += s => Interlocked.Exchange(ref newest, s);
@@ -42,4 +42,11 @@ internal sealed class NoGl : K.SceneGl
     public void scissor(int x, int y, int width, int height) { }
     public void noScissor() { }
     public void clear(float red, float green, float blue, float alpha) { }
+    public int getInteger(int name) => 0;
+    public bool hasContext() => true;
+}
+
+internal sealed class NoResources : K.SceneResources
+{
+    public sbyte[] read(string name) => throw new System.IO.FileNotFoundException(name);
 }
