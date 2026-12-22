@@ -177,3 +177,28 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 - In CI compare the memory, not the times: between two runs on different machines the median went from 1.4 to 2.7 ms, while the
   memory per frame stayed within 4 KB.
 - `libtvscene.so` is 19.7 MB on armel, with foundation, coil and 4 MB of posters.
+
+### What allocates the 1,530 KB per frame
+
+CI's job `allocations` samples the scroll test in the NativeAOT library itself: `tools/allocations/hook.c` sits between the
+generated code and the runtime's slow allocation path, and `report.py` sums up by owner, type, helper and caller. The sum of
+the samples agrees with the scene's own counter to 0.1 %, and the hook does not change what is allocated.
+
+| x64, DotKt 0.9.41, Compose build 82 | KB per drawn frame | |
+|---|---|---|
+| DotKt: collection reads by reflection (`size`, `isEmpty`, `[i]`, `indices`, iterators) | 1,192 | 78.0 % |
+| DotKt: mutable iterators and `add` by reflection, most of it in `kotlinFunctionObject` | 86 | 5.6 % |
+| DotKt: `CoroutineContext.plus`, which calls `minusKey` by reflection | 55 | 3.6 % |
+| DotKt: other | 50 | 3.2 % |
+| Compose's own objects, boxes and lambdas | 88 | 5.7 % |
+| coil and okio | 22 | 1.4 % |
+| skiko's bindings | 19 | 1.2 % |
+| coroutines, atomicfu | 16 | 1.1 % |
+| the scene and its measuring | 2 | 0.1 % |
+
+- 54 % of all bytes are strings, nearly all of them type names: NativeAOT builds `Type.FullName` anew on every call, and each
+  read compares several. `Type[]` from `GetInterfaces()` is another 22 %.
+- **Do not profile this on ordinary .NET.** It caches more of reflection and allocates 583 KB per frame on the drawing thread
+  where the library allocates 1,527.
+- NativeAOT's own allocation events have the right types and sizes but no stacks (.NET 11.0.0 on macOS, and the source of
+  `ep_rt_aot_walk_managed_stack_for_thread`).
