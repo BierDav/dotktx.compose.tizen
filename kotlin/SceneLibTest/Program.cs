@@ -22,7 +22,7 @@ internal static unsafe class Program
 
         IntPtr scene;
         Check("no parameters", Abi.tvs_init(null, &scene) == -3);
-        Check("another ABI version", Init(&scene, version: 2) == -2 && scene == IntPtr.Zero);
+        Check("another ABI version", Init(&scene, version: 1) == -2 && scene == IntPtr.Zero);
         Check("a struct that is too small", Init(&scene, size: 8) == -3);
         _noGl = true;
         Check("no GL functions", Init(&scene) == -4 && scene == IntPtr.Zero && Logged("GL functions are missing"));
@@ -67,7 +67,7 @@ internal static unsafe class Program
         Check($"{drawn} frames in 10 s while this runtime collected {GC.CollectionCount(0)} times", drawn == frames - 1 && GC.CollectionCount(0) > 100);
     }
 
-    private static int Init(IntPtr* scene, uint version = 1, uint size = 0)
+    private static int Init(IntPtr* scene, uint version = Abi.Version, uint size = 0)
     {
         var callbacks = new Abi.HostCallbacks
         {
