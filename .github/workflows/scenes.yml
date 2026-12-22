@@ -94,7 +94,11 @@ jobs:
         if: matrix.scene == 'Compose'
         run: |
           cp skiko/x64/libskiko.so out/ComposeJitTest/
-          DOTNET_ROLL_FORWARD=LatestPatch timeout 300 dotnet out/ComposeJitTest/ComposeSceneTest.dll - ui 1080
+          export DOTNET_ROLL_FORWARD=LatestPatch; T="timeout 500 dotnet out/ComposeJitTest/ComposeSceneTest.dll -"
+          $T memory 1080 30 >memory.txt 2>&1 & m=$!
+          code=0; $T ui 1080 || code=1
+          wait $m || code=1
+          cat memory.txt; exit $code
       - name: Test in .NET 6
         if: matrix.scene == 'Compose' && !cancelled()
         run: |
