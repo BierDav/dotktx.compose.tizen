@@ -10,7 +10,7 @@ name: nativeaot-armel
 on:
   push:
     branches: [clr/aot]
-    paths: ["samples/kotlin-hello/**", "samples/AotProbe/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/nativeaot-armel.yml"]
+    paths: ["samples/kotlin-hello/**", "samples/AotProbe/**", "kotlin/**", "src/TvScene/**", "tests/SceneAbiTest/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/nativeaot-armel.yml"]
   workflow_dispatch:
 
 permissions:
@@ -109,6 +109,12 @@ jobs:
           dotnet out/harness10/HelloKotlin.Harness.dll out/probes-jit.txt
       - run: dotnet build samples/kotlin-hello/HelloAot.Harness -c Release -o out/harness
       - run: dotnet run --project samples/kotlin-hello/AotRoots -- out/net10 out/roots.rd.xml
+      # libtvscene.so (native/include/tvscene.h) in Kotlin, and its tests.
+      - run: |
+          dotnet build kotlin/DemoScene -c Release -o out/scene
+          dotnet run --project samples/kotlin-hello/AotRoots -- out/scene out/scene-roots.rd.xml
+          dotnet build tests/SceneAbiTest -c Release -o out/scene-abi-test
+          dotnet build kotlin/SceneLibTest -c Release -o out/scene-lib-test
       - uses: actions/upload-artifact@v4
         with: { name: kotlin, path: out }
 
@@ -137,6 +143,15 @@ jobs:
       - name: Loaded by .NET 11
         if: always()
         run: DOTNET_ROLL_FORWARD=LatestMajor dotnet out/harness/HelloAot.Harness.dll out/x64/libkotlinhello.so out/probes-jit.txt
+      - name: libtvscene.so in .NET 6
+        if: always()
+        run: |
+          rm -f kotlin/global.json
+          dotnet publish kotlin/SceneLib -c Release -r linux-x64 -p:KotlinDir=$PWD/out/scene -p:KotlinRoots=$PWD/out/scene-roots.rd.xml -o out/x64-scene 2>&1 | grep -v 'warning IL'
+          ls -la out/x64-scene
+          export DOTNET_ROLL_FORWARD=LatestPatch
+          dotnet out/scene-abi-test/SceneAbiTest.dll $PWD/out/x64-scene/libtvscene.so
+          dotnet out/scene-lib-test/SceneLibTest.dll $PWD/out/x64-scene/libtvscene.so
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: x64, path: "publish.txt\nout/x64/*.so" }
@@ -179,6 +194,7 @@ jobs:
           - { app: hello, dotnet: "11.0.1", tfm: net11.0 }
           - { app: hello, dotnet: "10.0.16", tfm: net10.0 }
           - { app: kotlin, dotnet: "11.0.1", tfm: net11.0 }
+          - { app: scene, dotnet: "11.0.1", tfm: net11.0 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -202,32 +218,45 @@ jobs:
           done
       - name: Publish
         run: |
-          rm -f samples/kotlin-hello/global.json
-          dotnet publish samples/kotlin-hello/HelloAot -c Release -r linux-arm -o out/armel \
+          rm -f samples/kotlin-hello/global.json kotlin/global.json
+          case ${{ matrix.app }} in
+            scene) P=kotlin/SceneLib LIB=libtvscene.so ARGS="-p:KotlinDir=$PWD/out/scene -p:KotlinRoots=$PWD/out/scene-roots.rd.xml" ;;
+            kotlin) P=samples/kotlin-hello/HelloAot LIB=libkotlinhello.so ARGS="-p:KotlinDir=$PWD/out/net10 -p:KotlinRoots=$PWD/out/roots.rd.xml" ;;
+            hello) P=samples/kotlin-hello/HelloAot LIB=libkotlinhello.so ARGS="-p:Kotlin=false" ;;
+          esac
+          echo "LIB=$LIB" >> $GITHUB_ENV
+          dotnet publish $P -c Release -r linux-arm -o out/armel $ARGS \
             -p:AotFramework=${{ matrix.tfm }} -p:RuntimeFrameworkVersion=${{ matrix.dotnet }} \
-            -p:Kotlin=${{ matrix.app == 'kotlin' }} -p:KotlinDir=$PWD/out/net10 -p:KotlinRoots=$PWD/out/roots.rd.xml \
             -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build 2>&1 | grep -v 'warning IL'
-          [ -f out/armel/libkotlinhello.so ] || mv out/armel/kotlinhello.so out/armel/libkotlinhello.so
+          [ -f out/armel/$LIB ] || mv out/armel/${LIB#lib} out/armel/$LIB
           ls -la out/armel
       - name: ABI, glibc and kernel helper check
-        run: eng/check-armel.sh out/armel/libkotlinhello.so 2.30
+        run: eng/check-armel.sh out/armel/$LIB 2.30
       - uses: actions/upload-artifact@v4
         with: { name: "so-${{ matrix.app }}-${{ matrix.dotnet }}", path: out/armel/*.so }
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - name: Root file system
+        run: |
+          mkdir -p run/app run/proc run/dev run/tmp
+          cp out/armel/$LIB out/probes-jit.txt out/harness/HelloAot.Harness.dll out/scene-abi-test/*.dll out/scene-lib-test/*.dll run/app/
+          chmod +x qemu-arm && cp qemu-arm run/
+          sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
       - name: Run in a C process (qemu, Tizen 9 root file system)
+        if: matrix.app != 'scene'
         run: |
           GCC=$(ls -d build/usr/lib/gcc/*/9*)
           clang --target=armv7l-tizen-linux-gnueabi -mfloat-abi=softfp --sysroot=$PWD/build -fuse-ld=lld -B$GCC -L$GCC \
             -O1 samples/kotlin-hello/HelloAot.Harness/host.c -o run/host -ldl -lm
-          mkdir -p run/app run/proc run/dev run/tmp && cp out/armel/libkotlinhello.so out/probes-jit.txt out/harness/HelloAot.Harness.dll run/app/
-          sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
-          sudo timeout 120 chroot run /host /app/libkotlinhello.so
-      - uses: actions/download-artifact@v4
-        with: { name: qemu-arm }
+          sudo timeout 120 chroot run /host /app/$LIB
       - name: Run in Tizen 9's own .NET 6.0.9
         run: |
-          chmod +x qemu-arm && cp qemu-arm run/qemu-arm
-          sudo timeout 200 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET /app/HelloAot.Harness.dll \
-            /app/libkotlinhello.so ${{ matrix.app == 'kotlin' && '/app/probes-jit.txt' || '--boundary' }} --no-stress
+          net() { sudo timeout 200 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET "$@"; }
+          case ${{ matrix.app }} in
+            scene) net /app/SceneAbiTest.dll /app/$LIB; net /app/SceneLibTest.dll /app/$LIB --no-stress ;;
+            kotlin) net /app/HelloAot.Harness.dll /app/$LIB /app/probes-jit.txt --no-stress ;;
+            hello) net /app/HelloAot.Harness.dll /app/$LIB --boundary --no-stress ;;
+          esac
 
   # Garbage collections under load, in Tizen's .NET 6.0.9 alone (the control) and in both runtimes at once. Recorded, not
   # required: stock qemu aborts in the control too. CoreCLR 6 returns from its thread suspension signal with bit 0

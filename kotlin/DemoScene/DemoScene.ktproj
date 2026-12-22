@@ -1,0 +1,13 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- native/stub/tvscene_stub.c in Kotlin, with its screen as a Compose composition. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>DemoScene</AssemblyName>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SceneApi/SceneApi.ktproj" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Runtime" Version="[0.1.6]" />
+    <PackageReference Include="DotKtX.Coroutines" Version="[0.9.19]" />
+  </ItemGroup>
+</Project>
