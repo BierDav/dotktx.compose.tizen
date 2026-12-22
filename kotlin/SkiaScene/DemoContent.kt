@@ -11,6 +11,7 @@ import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.Font
+import org.jetbrains.skia.FontHinting
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.Gradient
 import org.jetbrains.skia.Image
@@ -20,6 +21,7 @@ import org.jetbrains.skia.PathBuilder
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Shader
 import org.jetbrains.skia.TextLine
+import org.jetbrains.skia.Typeface
 import org.jetbrains.skia.impl.Managed
 import tvscene.SceneEnvironment
 import tvscene.SceneKey
@@ -74,8 +76,8 @@ class DemoContent(private val env: SceneEnvironment) : SkiaContent {
     init {
         val data = own(Data.makeFromBytes(env.resources.read("NotoSans-Medium-Latin.ttf")))
         val typeface = own(FontMgr.default.makeFromData(data) ?: throw IllegalStateException("the bundled font does not load"))
-        font = own(Font(typeface, 28f))
-        smallFont = own(Font(typeface, 18f))
+        font = own(text(typeface, 28f))
+        smallFont = own(text(typeface, 18f))
         title = own(TextLine.make("Skia from Kotlin: Äöß €", font))
     }
 
@@ -217,6 +219,12 @@ private class FrameCost {
 private fun paint(color: Int) = Paint().also {
     it.isAntiAlias = true
     it.color = color
+}
+
+/** Glyphs between whole pixels: otherwise Linux spaces the letters unevenly. */
+private fun text(typeface: Typeface, size: Float) = Font(typeface, size).also {
+    it.isSubpixel = true
+    it.hinting = FontHinting.NONE
 }
 
 private fun gradient(x0: Float, y0: Float, x1: Float, y1: Float, from: Color4f, to: Color4f): Shader =
