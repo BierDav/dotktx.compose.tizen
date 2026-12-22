@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The TV app (TPK): an NUI window whose text labels are created and updated by the Kotlin
+       composition in HelloKotlin. Built with the .NET 8 SDK + Samsung's Tizen workload. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-tizen</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- HelloKotlin + DotKt.Stdlib + DotKtX.* retargeted to .NET 8 by ../Net8Retarget. -->
+    <Reference Include="$(KotlinNet8Dir)/*.dll" Private="true" />
+  </ItemGroup>
+</Project>

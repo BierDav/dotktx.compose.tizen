@@ -1,0 +1,7 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- What a Kotlin scene for the TV implements and gets: tvscene.h without the pointers. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SceneApi</AssemblyName>
+  </PropertyGroup>
+</Project>
