@@ -1,0 +1,14 @@
+<Project>
+  <!-- The Kotlin half (DotKt). Stops MSBuild's upward search so the C# Tizen props don't apply. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- DotKt has no stable binary interface: these are the builds made with the SDK in global.json. -->
+    <DotKtXAtomicFUVersion>[0.9.21]</DotKtXAtomicFUVersion>
+    <DotKtXCoroutinesVersion>[0.9.19]</DotKtXCoroutinesVersion>
+    <!-- Minimums, so an app can bring newer ones. Compose UI's text is in ../feed only (eng/fetch-compose.sh). -->
+    <DotKtXComposeUiVersion>0.2.0-bierdav.79</DotKtXComposeUiVersion>
+    <DotKtXComposeRuntimeVersion>0.1.6</DotKtXComposeRuntimeVersion>
+  </PropertyGroup>
+</Project>

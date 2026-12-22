@@ -1,0 +1,413 @@
+name: nativeaot-armel
+
+# Kotlin (DotKt) as a NativeAOT shared library for 32-bit soft-float ARM (Tizen TVs). See docs/clr-notes.md.
+#  rootfs    Tizen 9 root file systems from Samsung's public packages: one to build against, one to run in
+#  native    the native half of the NativeAOT runtime pack, cross-built for armel (nobody publishes it)
+#  kotlin    HelloKotlin with DotKt, its JIT run, and the .NET 6 harness
+#  x64       the library on linux-x64, loaded by .NET 6 and .NET 11 processes
+#  armel     hello world and HelloKotlin for armel, run under qemu by a C host and by Tizen 9's own .NET 6.0.9
+
+on:
+  push:
+    branches: [clr/aot]
+    paths: ["samples/kotlin-hello/**", "samples/AotProbe/**", "kotlin/**", "src/TvScene/**", "tests/SceneAbiTest/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/nativeaot-armel.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  rootfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: rootfs-*.tar.gz
+          key: tizen9-rootfs-${{ hashFiles('eng/tizen-rootfs.py') }}-3
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libarchive-tools
+          # The packages eng/common/cross/tizen-fetch.sh of dotnet/runtime takes, from the 9.0 release.
+          python3 eng/tizen-rootfs.py 9.0 build gcc gcc-devel-static glibc glibc-devel libicu-devel libatomic linux-glibc-devel \
+            libgcc libstdc++-devel libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 \
+            libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release &
+          python3 eng/tizen-rootfs.py 9.0 run glibc libgcc libstdc++ coreclr corefx-managed corefx-native libicu libopenssl11 tizen-release &
+          wait %1; wait %2
+          cat run/etc/tizen-release; ls build/usr/lib/gcc/*/*
+          for d in build run; do tar -czf rootfs-$d.tar.gz -C $d .; done
+      - uses: actions/upload-artifact@v4
+        with: { name: rootfs, path: rootfs-*.tar.gz, compression-level: 0 }
+
+  native:
+    needs: rootfs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        dotnet: ["11.0.1", "10.0.16"]
+        half: [runtime, libs]
+        include:
+          - { half: runtime, subset: clr.nativeaotruntime }
+          - { half: libs, subset: libs.native }
+    container:
+      # dotnet/runtime's own tizen_armel CI image, for its clang and CMake. Not for its root file system: that is
+      # Tizen 11 with glibc 2.40, and Tizen 9 has 2.30.
+      image: mcr.microsoft.com/dotnet-buildtools/prereqs:ubuntu-22.04-cross-armel-tizen@sha256:dd66d2f9df1d39ceffe0267bb67e0999719591152dbaf349258e52b4bf2c55eb
+      env:
+        ROOTFS_DIR: /tizen9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: out
+          key: armel-native-${{ matrix.dotnet }}-${{ matrix.half }}-${{ hashFiles('eng/tizen-rootfs.py') }}-2
+      - uses: actions/download-artifact@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with: { name: rootfs }
+      - name: Build ${{ matrix.subset }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tizen9 && tar -xzf rootfs-build.tar.gz -C /tizen9
+          git clone -q --depth 1 --branch v${{ matrix.dotnet }} https://github.com/dotnet/runtime.git /runtime
+          cd /runtime
+          # glibc 2.30 on 32-bit ARM only has a 32-bit time_t, and so does the libssl built against it. The shim insists on
+          # 64 bits to tell the two apart at run time; here they always agree.
+          sed -i 's/^    c_static_assert_msg(sizeof(time_t) == 8, "Build requires 64-bit time_t.");/    if (sizeof(time_t) == 4) { g_libSslUses32BitTime = true; return; }/' \
+            src/native/libs/System.Security.Cryptography.Native/opensslshim.c
+          git diff --stat
+          # .NET 10 does not list armel as a NativeAOT architecture; the property overrides that.
+          ./build.sh -ci -arch armel -os linux -cross -c Release -s ${{ matrix.subset }} /p:NativeAotSupported=true
+          mkdir -p $GITHUB_WORKSPACE/out
+          find artifacts/bin/coreclr/linux.armel.Release/aotsdk artifacts/bin/native/*armel* -maxdepth 1 \
+            \( -name '*.a' -o -name '*.o' \) -exec cp {} $GITHUB_WORKSPACE/out/ \; || true
+          ls -la $GITHUB_WORKSPACE/out
+      - uses: actions/upload-artifact@v4
+        with: { name: "armel-${{ matrix.dotnet }}-${{ matrix.half }}", path: out/*, if-no-files-found: error }
+
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet build samples/kotlin-hello/HelloKotlin -c Release -o out/net10
+      - name: JIT control (.NET 10), records the probe results the AOT runs are compared with
+        run: |
+          dotnet publish samples/kotlin-hello/HelloKotlin.Harness -c Release -f net10.0 -o out/harness10 \
+            -p:TargetFrameworks=net10.0 -p:KotlinNet10Dir=$PWD/out/net10
+          dotnet out/harness10/HelloKotlin.Harness.dll out/probes-jit.txt
+      - run: dotnet build samples/kotlin-hello/HelloAot.Harness -c Release -o out/harness
+      - run: dotnet run --project samples/kotlin-hello/AotRoots -- out/net10 out/roots.rd.xml
+      # libtvscene.so (native/include/tvscene.h) in Kotlin, and its tests.
+      - run: |
+          dotnet build kotlin/DemoScene -c Release -o out/scene
+          dotnet run --project samples/kotlin-hello/AotRoots -- out/scene out/scene-roots.rd.xml
+          dotnet build tests/SceneAbiTest -c Release -o out/scene-abi-test
+          dotnet build kotlin/SceneLibTest -c Release -o out/scene-lib-test
+      - uses: actions/upload-artifact@v4
+        with: { name: kotlin, path: out }
+
+  x64:
+    needs: kotlin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            11.0.x
+      - name: Publish
+        run: |
+          rm -f samples/kotlin-hello/global.json
+          dotnet publish samples/kotlin-hello/HelloAot -c Release -r linux-x64 -p:KotlinDir=$PWD/out/net10 -p:KotlinRoots=$PWD/out/roots.rd.xml -o out/x64 2>&1 | tee publish.txt
+          # .NET 11 adds the lib prefix, .NET 10 does not.
+          [ -f out/x64/libkotlinhello.so ] || mv out/x64/kotlinhello.so out/x64/libkotlinhello.so
+          grep -oE 'warning IL[0-9]+' publish.txt | sort | uniq -c
+          ls -la out/x64
+      - name: Loaded by .NET 6
+        run: dotnet out/harness/HelloAot.Harness.dll out/x64/libkotlinhello.so out/probes-jit.txt
+      - name: Loaded by .NET 11
+        if: always()
+        run: DOTNET_ROLL_FORWARD=LatestMajor dotnet out/harness/HelloAot.Harness.dll out/x64/libkotlinhello.so out/probes-jit.txt
+      - name: libtvscene.so in .NET 6
+        if: always()
+        run: |
+          rm -f kotlin/global.json
+          dotnet publish kotlin/SceneLib -c Release -r linux-x64 -p:KotlinDir=$PWD/out/scene -p:KotlinRoots=$PWD/out/scene-roots.rd.xml -o out/x64-scene 2>&1 | grep -v 'warning IL'
+          ls -la out/x64-scene
+          export DOTNET_ROLL_FORWARD=LatestPatch
+          dotnet out/scene-abi-test/SceneAbiTest.dll $PWD/out/x64-scene/libtvscene.so
+          dotnet out/scene-lib-test/SceneLibTest.dll $PWD/out/x64-scene/libtvscene.so
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: x64, path: "publish.txt\nout/x64/*.so" }
+
+  qemu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: qemu-arm, key: qemu-arm-10.2.1-thumb-pc-1 }
+      - name: Build qemu-arm with the PC masked on sigreturn
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build pkg-config libglib2.0-dev python3-venv flex bison
+          mkdir q && curl -sSfL https://download.qemu.org/qemu-10.2.1.tar.xz | tar -xJ -C q --strip-components=1
+          cd q
+          python3 - <<'P'
+          p = "linux-user/arm/signal.c"
+          s = open(p).read()
+          a = "    cpsr_write(env, cpsr, CPSR_USER | CPSR_EXEC, CPSRWriteByInstr);\n\n    err |= !valid_user_regs(env);"
+          assert s.count(a) == 1
+          s = s.replace(a, a.replace("\n\n", "\n    env->regs[15] &= env->thumb ? ~1u : ~3u;\n\n"))
+          open(p, "w").write(s)
+          P
+          ./configure --target-list=arm-linux-user --static --disable-system --disable-tools --disable-docs >/dev/null
+          ninja -C build qemu-arm && cp build/qemu-arm ..
+      - uses: actions/upload-artifact@v4
+        with: { name: qemu-arm, path: qemu-arm }
+
+  armel:
+    needs: [rootfs, native, kotlin, qemu]
+    env:
+      TIZEN_NET: /usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: hello, dotnet: "11.0.1", tfm: net11.0 }
+          - { app: hello, dotnet: "10.0.16", tfm: net10.0 }
+          - { app: kotlin, dotnet: "11.0.1", tfm: net11.0 }
+          - { app: scene, dotnet: "11.0.1", tfm: net11.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: rootfs }
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "armel-${{ matrix.dotnet }}-*", merge-multiple: true, path: pack }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.tfm == 'net11.0' && '11.0.x' || '10.0.x' }}
+      # A static qemu registered with binfmt_misc, so it also works inside the chroot.
+      - uses: docker/setup-qemu-action@v3
+        with: { platforms: arm }
+      - name: Tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq lld llvm clang
+          for d in build run; do mkdir $d && tar -xzf rootfs-$d.tar.gz -C $d; done
+          for f in pack/*.a pack/*.o; do
+            ! readelf -A "$f" 2>/dev/null | grep -q 'Tag_ABI_VFP_args: VFP registers' || { echo "HARD-FLOAT: $f"; exit 1; }
+          done
+      - name: Publish
+        run: |
+          rm -f samples/kotlin-hello/global.json kotlin/global.json
+          case ${{ matrix.app }} in
+            scene) P=kotlin/SceneLib LIB=libtvscene.so ARGS="-p:KotlinDir=$PWD/out/scene -p:KotlinRoots=$PWD/out/scene-roots.rd.xml" ;;
+            kotlin) P=samples/kotlin-hello/HelloAot LIB=libkotlinhello.so ARGS="-p:KotlinDir=$PWD/out/net10 -p:KotlinRoots=$PWD/out/roots.rd.xml" ;;
+            hello) P=samples/kotlin-hello/HelloAot LIB=libkotlinhello.so ARGS="-p:Kotlin=false" ;;
+          esac
+          echo "LIB=$LIB" >> $GITHUB_ENV
+          dotnet publish $P -c Release -r linux-arm -o out/armel $ARGS \
+            -p:AotFramework=${{ matrix.tfm }} -p:RuntimeFrameworkVersion=${{ matrix.dotnet }} \
+            -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build 2>&1 | grep -v 'warning IL'
+          [ -f out/armel/$LIB ] || mv out/armel/${LIB#lib} out/armel/$LIB
+          ls -la out/armel
+      - name: ABI, glibc and kernel helper check
+        run: eng/check-armel.sh out/armel/$LIB 2.30
+      - uses: actions/upload-artifact@v4
+        with: { name: "so-${{ matrix.app }}-${{ matrix.dotnet }}", path: out/armel/*.so }
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - name: Root file system
+        run: |
+          mkdir -p run/app run/proc run/dev run/tmp
+          cp out/armel/$LIB out/probes-jit.txt out/harness/HelloAot.Harness.dll out/scene-abi-test/*.dll out/scene-lib-test/*.dll run/app/
+          chmod +x qemu-arm && cp qemu-arm run/
+          sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
+      - name: Run in a C process (qemu, Tizen 9 root file system)
+        if: matrix.app != 'scene'
+        run: |
+          GCC=$(ls -d build/usr/lib/gcc/*/9*)
+          clang --target=armv7l-tizen-linux-gnueabi -mfloat-abi=softfp --sysroot=$PWD/build -fuse-ld=lld -B$GCC -L$GCC \
+            -O1 samples/kotlin-hello/HelloAot.Harness/host.c -o run/host -ldl -lm
+          sudo timeout 120 chroot run /host /app/$LIB
+      - name: Run in Tizen 9's own .NET 6.0.9
+        run: |
+          net() { sudo timeout 200 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET "$@"; }
+          case ${{ matrix.app }} in
+            scene) net /app/SceneAbiTest.dll /app/$LIB; net /app/SceneLibTest.dll /app/$LIB --no-stress ;;
+            kotlin) net /app/HelloAot.Harness.dll /app/$LIB /app/probes-jit.txt --no-stress ;;
+            hello) net /app/HelloAot.Harness.dll /app/$LIB --boundary --no-stress ;;
+          esac
+
+  # Garbage collections under load, in Tizen's .NET 6.0.9 alone (the control) and in both runtimes at once. Not
+  # required with stock qemu, which aborts in the control too. CoreCLR 6 returns from its thread suspension signal with bit 0
+  # (Thumb) set in the saved PC. An ARM CPU ignores that bit on the return; qemu keeps it and then asserts. The qemu of
+  # the job above clears it. samples/AotProbe runs the same load on a TV.
+  stress:
+    needs: [armel]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "stock qemu, .NET alone", qemu: stock, args: "--host-gc" }
+          - { name: "fixed qemu, .NET alone", qemu: fixed, args: "--host-gc" }
+          - { name: "fixed qemu, .NET alone, system calls", qemu: fixed, args: "--host-gc", strace: "-strace" }
+          - { name: "fixed qemu, both", qemu: fixed, args: "/app/libkotlinhello.so /app/probes-jit.txt" }
+          - { name: "fixed qemu, libtvscene.so", qemu: fixed, test: SceneLibTest, args: "/app/libtvscene.so" }
+    name: stress (${{ matrix.name }})
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: rootfs }
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "so-*-11.0.1", path: so }
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - name: Load
+        continue-on-error: ${{ matrix.qemu == 'stock' }}
+        run: |
+          mkdir run && tar -xzf rootfs-run.tar.gz -C run
+          mkdir -p run/app run/proc run/dev run/tmp && cp so/so-kotlin-11.0.1/*.so so/so-scene-11.0.1/*.so out/probes-jit.txt out/harness/HelloAot.Harness.dll out/scene-lib-test/*.dll run/app/
+          sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
+          if [ ${{ matrix.qemu }} = stock ]; then
+            sudo apt-get update -q && sudo apt-get install -yq qemu-user >/dev/null
+            # Dynamic, so not from inside the chroot.
+            Q="sudo timeout -s KILL 60 qemu-arm -L run run"; A="$(echo '${{ matrix.args }}')"; D=run/app
+          else
+            chmod +x qemu-arm && cp qemu-arm run/
+            Q="sudo timeout -s KILL 60 chroot run /qemu-arm ${{ matrix.strace }} "; A='${{ matrix.args }}'; D=/app
+          fi
+          N=/usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9
+          code=0; $Q$N/corerun -c $N $D/${{ matrix.test || 'HelloAot.Harness' }}.dll $A >log.txt 2>&1 || code=$?
+          tail -150 log.txt | cut -c1-300; echo "exit code $code"; exit $code
+
+  # For other branches and repositories: the static libraries to link with, and libtvscene.so.
+  publish:
+    needs: [armel]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: a }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for v in 10.0.16 11.0.1; do
+            mkdir pack-$v && cp a/armel-$v-*/* pack-$v/ && tar -czf nativeaot-linux-armel-$v.tar.gz -C pack-$v .
+          done
+          cp a/so-scene-11.0.1/libtvscene.so libtvscene.so
+          put() {
+            gh release view $1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create $1 -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "$2" --notes "$3"
+            gh release edit $1 -R "$GITHUB_REPOSITORY" --title "$2" --notes "$3"
+            gh release upload $1 -R "$GITHUB_REPOSITORY" --clobber "${@:4}"
+          }
+          put ci-nativeaot-armel "NativeAOT for linux-armel" "The native static libraries of .NET NativeAOT, built for soft-float ARM against Tizen 9.0 (glibc 2.30). ArmelPackDir of samples/kotlin-hello/HelloAot/NativeAotArmel.targets on the branch clr/aot; docs/clr-notes.md there explains it. Rolling build." nativeaot-linux-armel-*.tar.gz
+          put ci-clr-tvscene "libtvscene.so" "kotlin/DemoScene on the branch clr/aot: native/include/tvscene.h in Kotlin with NativeAOT, for Tizen 9.0 TVs (soft-float ARM, glibc 2.30). Rolling build. Not tried on a TV." libtvscene.so
+
+  # samples/AotProbe: the same on a real TV.
+  tpk:
+    needs: [armel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults: { run: { working-directory: samples/AotProbe } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/download-artifact@v4
+        with: { name: so-kotlin-11.0.1, path: samples/AotProbe/native }
+      - name: Install the Tizen workload
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
+          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
+          sudo chown -R "$USER" "$DOTNET_ROOT"
+          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+      - run: dotnet build AotProbe.csproj -c Release
+      - name: Check the TPK
+        run: |
+          cp bin/Release/net6.0-tizen9.0/*.tpk AotProbe.tpk
+          unzip -l AotProbe.tpk
+          unzip -p AotProbe.tpk tizen-manifest.xml
+          for f in bin/AotProbe.dll lib/libkotlinhello.so shared/res/AotProbe.png tizen-manifest.xml; do
+            unzip -l AotProbe.tpk | grep -q " $f$" || { echo "::error::$f is missing"; exit 1; }
+          done
+          [ "$(unzip -l AotProbe.tpk | grep -c '\.dll$')" = 1 ] || { echo "::error::it must ship no other assembly"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with: { name: AotProbe.tpk, path: samples/AotProbe/AotProbe.tpk }
+
+  # Everything but the screen and the load, on Tizen 9.0's own .NET, and every method compiled against its TizenFX.
+  tpk-tizen9:
+    needs: [tpk, qemu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: AotProbe.tpk }
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          mkdir /tmp/app && unzip -q AotProbe.tpk -d /tmp/app
+          chmod +x qemu-arm; export QEMU=$PWD/qemu-arm
+          set -o pipefail
+          timeout 200 tools/tizen9-armel/run.sh /tmp/tizen9 /tmp/app/bin/AotProbe.dll --console /tmp/app/lib/libkotlinhello.so 0 | tee report.txt
+          grep -q 'inside .NET 6\.0\.9' report.txt
+          grep -q ' 0 do not$' report.txt
+
+  # Whether Apps2Samsung takes it, with its Tizen certificate, which needs no account.
+  tpk-sign:
+    needs: tpk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env: { VERSION: 3.3.1 }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: AotProbe.tpk }
+      - run: |
+          curl -sSfL "https://github.com/Apps2Samsung/Apps2Samsung/releases/download/v$VERSION/Apps2Samsung.Cli-v$VERSION-linux-x64.tar.gz" | tar xz
+          cli=$(find . -name apps2samsung-cli -type f | head -1)
+          "$cli" sign AotProbe.tpk -o signed.tpk --tizen-cert public --yes
+          unzip -p signed.tpk author-signature.xml | grep -q libkotlinhello.so
+          unzip -p signed.tpk signature1.xml | grep -q libkotlinhello.so
+
+  tpk-publish:
+    needs: [tpk-tizen9, tpk-sign]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: AotProbe.tpk }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view ci-clr-aot-probe -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-clr-aot-probe -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "AOT Probe" --notes "samples/AotProbe on the branch clr/aot: Kotlin compiled by DotKt and NativeAOT inside a Samsung TV's own .NET. Install it like the TV Probe (docs/tv-probe.md on the branch clr/probe)."
+          # Never replaced: people check and install this very file. For a new one, delete it from the release first.
+          if gh release view ci-clr-aot-probe -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx AotProbe.tpk; then
+            echo "The release has an AotProbe.tpk already."
+          else
+            gh release upload ci-clr-aot-probe -R "$GITHUB_REPOSITORY" AotProbe.tpk
+          fi

@@ -1,0 +1,222 @@
+name: tizen-player
+
+# Quay's player on the TV, see docs/player.md. Everything runs on the fake player backend; nothing here is a TV.
+#  bridge    the C# half on x86-64 and on Tizen 9.0's own armel .NET 6.0.9
+#  page      the TV test page's checks and its streams, on a PC
+#  tpk       the TizenFX backend and that page as a TPK
+#  kotlin    Nucleus's player API in Kotlin, and Quay's PlayerSession on it, on .NET 10; the packages
+#  x64       the same as a NativeAOT library, through the C ABI, in .NET 6 and .NET 11
+#  armel     the same for armel, in Tizen 9.0's own .NET 6.0.9
+
+on:
+  push:
+    branches: [clr/player]
+  workflow_dispatch:
+
+concurrency:
+  group: tizen-player-${{ github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  bridge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - run: dotnet build tests/PlayerBridgeTest -c Release -o out/bridge
+      - name: x86-64
+        run: dotnet out/bridge/PlayerBridgeTest.dll
+      - name: Tizen 9.0's armel .NET
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq qemu-user libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          TEST_PATIENCE_MS=20000 timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/out/bridge/PlayerBridgeTest.dll"
+
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/cache@v4
+        id: streams
+        with: { path: samples/PlayerSample/res/streams, key: "player-streams-${{ hashFiles('samples/PlayerSample/streams/make.sh') }}" }
+      - run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends ffmpeg >/dev/null
+      - name: Make the streams
+        if: steps.streams.outputs.cache-hit != 'true'
+        run: samples/PlayerSample/streams/make.sh "$PWD/samples/PlayerSample/res/streams"
+      - uses: actions/upload-artifact@v4
+        with: { name: streams, path: samples/PlayerSample/res/streams }
+      - run: dotnet run --project tests/PlayerPageTest -c Release -- "$PWD/samples/PlayerSample/res/streams"
+
+  tpk:
+    needs: page
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/download-artifact@v4
+        with: { name: streams, path: samples/PlayerSample/res/streams }
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - name: Install the Tizen workload
+        working-directory: samples/PlayerSample
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
+          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
+          sudo chown -R "$USER" "$DOTNET_ROOT"
+          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+      - name: Build the player library and the sample TPK
+        working-directory: samples/PlayerSample
+        run: dotnet build PlayerSample.csproj -c Release
+      - name: Collect the TPK
+        run: |
+          mkdir -p out
+          cp samples/PlayerSample/bin/Release/net6.0-tizen9.0/*.tpk out/PlayerSample.tpk
+          unzip -l out/PlayerSample.tpk && unzip -l out/PlayerSample.tpk | grep -q res/streams/film/master.m3u8 && unzip -q out/PlayerSample.tpk -d app
+      - name: Compile its methods on Tizen 9.0's .NET
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq qemu-user libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          dotnet build tests/TizenCompileCheck -c Release -v q
+          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/TizenCompileCheck/bin/Release/net6.0/TizenCompileCheck.dll" "$PWD"/app/bin/*.dll
+      - uses: actions/upload-artifact@v4
+        with: { name: player-sample-tpk, path: out/PlayerSample.tpk }
+
+  kotlin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "8.0.x\n10.0.x" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - name: Fetch Compose UI's packages
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: eng/fetch-compose.sh
+      # JSON BIR is what the scanner below reads.
+      - run: dotnet build kotlin/PlayerTest -c Release -o out/playertest -p:DotKtBirFormat=json
+      - name: Look for what DotKt 0.9.41 is known to compile wrongly
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/BierDav/dotkt/clr/retest-0.9.41/tests/retest/tools/find-dotkt-bugs.py -o /tmp/find-dotkt-bugs.py
+          python3 /tmp/find-dotkt-bugs.py kotlin/player/obj kotlin/nucleus/MediaEngine/obj kotlin/nucleus/MediaPlayer/obj kotlin/PlayerTest/obj
+      - name: On .NET 10
+        run: |
+          dotnet build kotlin/PlayerTestJit -c Release -o out/playertest-jit -p:KotlinDir=$PWD/out/playertest
+          dotnet out/playertest-jit/PlayerTestJit.dll
+      - name: What the native builds need
+        if: ${{ !cancelled() }}
+        run: |
+          # Our own assemblies by name, for their enums and value classes; not the libraries (AotRoots' README).
+          dotnet run --project samples/kotlin-hello/AotRoots -- out/playertest out/playertest-roots.rd.xml \
+            PlayerTest SceneApi DotKtX.Compose.Tizen.Player.Kt DotKtX.Nucleus.MediaEngine DotKtX.Nucleus.MediaPlayer
+          dotnet build tests/PlayerSceneTest -c Release -o out/player-scene-test
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: kotlin, path: "out/playertest\nout/playertest-roots.rd.xml\nout/player-scene-test" }
+      - name: Pack
+        run: |
+          version=0.1.0-bierdav.${{ github.run_number }}
+          for p in SceneApi player nucleus/MediaEngine nucleus/MediaPlayer; do
+            dotnet pack kotlin/$p -c Release -o out/packages -p:PackageVersion=$version -p:IsPackable=true
+          done
+          for p in out/packages/*.nupkg; do echo "== $p"; unzip -p "$p" '*.nuspec' | grep -E '<(id|version|license|dependency) ?'; done
+      - uses: actions/upload-artifact@v4
+        with: { name: packages, path: out/packages/*.nupkg }
+
+  x64:
+    needs: kotlin
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "6.0.x\n11.0.x" }
+      - name: Publish
+        run: |
+          rm -f kotlin/global.json
+          dotnet publish kotlin/SceneLib -c Release -r linux-x64 -o out/x64 -p:KotlinDir=$PWD/out/playertest -p:KotlinRoots=$PWD/out/playertest-roots.rd.xml \
+            -p:SceneFactory=tvscene.playertest.PlayerTestKt.createPlayerTestScene > publish.txt || { grep -v 'warning IL' publish.txt; exit 1; }
+          grep 'always throw' publish.txt | sort -u || true
+          ls -la out/x64
+      - name: In .NET 6
+        run: DOTNET_ROLL_FORWARD=LatestPatch dotnet out/player-scene-test/PlayerSceneTest.dll $PWD/out/x64/libtvscene.so
+      - name: In .NET 11
+        if: ${{ !cancelled() }}
+        run: dotnet out/player-scene-test/PlayerSceneTest.dll $PWD/out/x64/libtvscene.so
+
+  armel:
+    needs: kotlin
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: { NET: 11.0.1 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 11.0.x }
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - uses: actions/cache@v4
+        id: sysroot
+        with: { path: sysroot.tar.gz, key: "tizen9-sysroot-${{ hashFiles('eng/tizen-rootfs.py') }}" }
+      - name: Tools, sysroot, and NativeAOT's armel libraries from the branch clr/aot
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          (sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq qemu-user libarchive-tools lld llvm clang >/dev/null) 
+          mkdir -p pack sysroot
+          gh release download ci-nativeaot-armel -R BierDav/dotktx.compose.tizen -p "nativeaot-linux-armel-$NET.tar.gz" -O - | tar -xz -C pack &
+          tools/tizen9-armel/fetch.sh /tmp/tizen9 &
+          if [ -f sysroot.tar.gz ]; then tar -xzf sysroot.tar.gz -C sysroot; else
+            python3 eng/tizen-rootfs.py 9.0 sysroot gcc gcc-devel-static glibc glibc-devel libicu-devel libatomic linux-glibc-devel libgcc libstdc++-devel \
+              libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release
+            tar -czf sysroot.tar.gz -C sysroot .
+          fi
+          wait %1; wait %2
+          find pack -name '*.a' | head -3
+      - name: Publish
+        run: |
+          rm -f kotlin/global.json
+          pack=$(dirname "$(find pack -name 'libRuntime.WorkstationGC.a' | head -1)")
+          dotnet publish kotlin/SceneLib -c Release -r linux-arm -o out/armel -p:KotlinDir=$PWD/out/playertest -p:KotlinRoots=$PWD/out/playertest-roots.rd.xml \
+            -p:SceneFactory=tvscene.playertest.PlayerTestKt.createPlayerTestScene -p:AotFramework=net11.0 -p:RuntimeFrameworkVersion=$NET \
+            -p:Armel=true -p:ArmelPackDir=$PWD/$pack -p:SysRoot=$PWD/sysroot > publish.txt || { grep -v 'warning IL' publish.txt; exit 1; }
+          ls -la out/armel
+          eng/check-armel.sh out/armel/libtvscene.so 2.30
+      - name: In Tizen 9.0's own .NET
+        run: timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/out/player-scene-test/PlayerSceneTest.dll" "$PWD/out/armel/libtvscene.so"
+
+  publish:
+    needs: [bridge, tpk, kotlin, x64, armel]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "p*", merge-multiple: true, path: out }
+      - name: Publish to release ci-clr-player
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view ci-clr-player -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-clr-player -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "ci-clr-player" \
+              --notes "Rolling build of the branch clr/player: Nucleus's player API for Kotlin on .NET (DotKt 0.9.41) over the TV's own player, and PlayerSample.tpk, the page that asks a TV what its player can do (docs/player.md). Not tried on a TV."
+          old=$(gh release view ci-clr-player -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep nupkg || true)
+          gh release upload ci-clr-player -R "$GITHUB_REPOSITORY" --clobber out/*
+          for f in $old; do [ -f "out/$f" ] || gh release delete-asset ci-clr-player "$f" -R "$GITHUB_REPOSITORY" --yes; done

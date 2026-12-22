@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- libtvscene.so: native/include/tvscene.h on top of a Kotlin scene. Which one: KotlinDir has its assemblies and
+       SceneFactory names the function (SceneEnvironment) -> TvScene. For a TV see NativeAotArmel.targets. -->
+  <PropertyGroup>
+    <TargetFramework>$(AotFramework)</TargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net11.0</TargetFramework>
+    <AssemblyName>tvscene</AssemblyName>
+    <RootNamespace>SceneLib</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <SceneFactory Condition="'$(SceneFactory)' == ''">tvscene.demo.DemoSceneKt.createDemoScene</SceneFactory>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/TvScene/NativeSceneAbi.cs" />
+    <Reference Include="$(KotlinDir)/*.dll" Private="true" />
+    <!-- Made by samples/kotlin-hello/AotRoots: generic helpers that DotKt only reaches through reflection. -->
+    <RdXmlFile Include="$(KotlinRoots)" Condition="'$(KotlinRoots)' != ''" />
+  </ItemGroup>
+  <!-- Keeps every member of the Kotlin assemblies: what kotlinx.serialization's reified functions need, and the cure to
+       try first when something is missing only under NativeAOT. docs/clr-notes.md has the cost. -->
+  <ItemGroup Condition="'$(KotlinRootAll)' == 'true'">
+    <_KotlinAssembly Include="$(KotlinDir)/*.dll" />
+    <TrimmerRootAssembly Include="@(_KotlinAssembly->'%(Filename)')" />
+  </ItemGroup>
+  <Target Name="WriteSceneFactory" BeforeTargets="CoreCompile">
+    <PropertyGroup><_SceneFactoryFile>$(IntermediateOutputPath)SceneFactory.g.cs</_SceneFactoryFile></PropertyGroup>
+    <WriteLinesToFile File="$(_SceneFactoryFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="static class SceneFactory { public static global::tvscene.TvScene Create(global::tvscene.SceneEnvironment e) => global::$(SceneFactory)(e)%3B }" />
+    <ItemGroup><Compile Include="$(_SceneFactoryFile)" /></ItemGroup>
+  </Target>
+  <Import Project="../../samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
+</Project>

@@ -1,0 +1,49 @@
+<Project>
+  <!--
+    Quay's own player session, from one commit of BierDav/quay, so the test runs what the app runs. Its other modules are
+    stood in for by quay/*.kt. The only changes are around bugs of DotKt 0.9.41; with a fixed DotKt, build with
+    -p:QuayUnpatched=true, and drop them once that passes.
+  -->
+  <PropertyGroup>
+    <QuayCommit>82a0a915f65c0a9c83162db8de70cd0481d2da07</QuayCommit>
+    <QuayDir>$(MSBuildThisFileDirectory)../artifacts/quay/$(QuayCommit)/</QuayDir>
+    <QuayPatched>$(MSBuildThisFileDirectory)obj/quay/</QuayPatched>
+    <_CorePlayer>core/player/src/commonMain/kotlin/quay/player/</_CorePlayer>
+    <_UiPlayer>ui/player/src/commonMain/kotlin/quay/ui/player/</_UiPlayer>
+  </PropertyGroup>
+  <ItemGroup>
+    <QuaySource Include="PlaybackStatus.kt" Dir="$(_CorePlayer)" Sha256="7ea50cb50523a95aa6d3650a9abec0d24c5221081929478af89a7acefa19383c" />
+    <QuaySource Include="PlaybackRecovery.kt" Dir="$(_CorePlayer)" Sha256="f13a109e56d8cce6db902e85e24b65c93a084242f21a0d71d347c7883cc11544" />
+    <QuaySource Include="PlayerPlayback.kt" Dir="$(_UiPlayer)" Sha256="405ee788be7681c4b97dc9dbc0f5354f7613e912b2367c20e5dbec26a7b90256" />
+    <QuaySource Include="PlayerSession.kt" Dir="$(_UiPlayer)" Sha256="d3790e2e8f17904f1f7f261c8e003bef9af500ca515066daac1dbcda6741e765" />
+  </ItemGroup>
+
+  <Target Name="FetchQuaySources" Inputs="$(MSBuildThisFileFullPath)" Outputs="$(QuayDir)%(QuaySource.Identity)">
+    <DownloadFile Condition="!Exists('$(QuayDir)%(QuaySource.Identity)')" Retries="4" RetryDelayMilliseconds="10000" DestinationFolder="$(QuayDir)"
+                  SourceUrl="https://raw.githubusercontent.com/BierDav/quay/$(QuayCommit)/client/%(QuaySource.Dir)%(QuaySource.Identity)" />
+    <VerifyFileHash File="$(QuayDir)%(QuaySource.Identity)" Algorithm="SHA256" Hash="%(QuaySource.Sha256)" />
+    <Touch Files="$(QuayDir)%(QuaySource.Identity)" />
+  </Target>
+
+  <Target Name="AddQuaySources" DependsOnTargets="FetchQuaySources" BeforeTargets="DotKtComputeCompileOptions">
+    <PropertyGroup>
+      <_Session>$([System.IO.File]::ReadAllText('$(QuayDir)PlayerSession.kt'))</_Session>
+    </PropertyGroup>
+    <PropertyGroup Condition="'$(QuayUnpatched)' != 'true'">
+      <!-- DotKt: a suspend call inside try in a loop runs once. A lambda of collect is a function of its own. -->
+      <_Session>$(_Session.Replace('for (position in sends) {', 'sends.receiveAsFlow().collect { position ->'))</_Session>
+      <_Session>$(_Session.Replace('import kotlinx.coroutines.flow.map', 'import kotlinx.coroutines.flow.receiveAsFlow%0Aimport kotlinx.coroutines.flow.map'))</_Session>
+      <!-- DotKt: a ?: b with two nullable primitives throws InvalidProgramException. -->
+      <_Session>$(_Session.Replace('recovery.resumeMs ?: retryPosition,', 'if (recovery.resumeMs != null) recovery.resumeMs else retryPosition,'))</_Session>
+      <_Session>$(_Session.Replace('saved?.position_seconds?.millis() ?: opened.positionSeconds?.millis()', '(if (saved != null) saved.position_seconds else opened.positionSeconds)?.millis()'))</_Session>
+      <_Session>$(_Session.Replace('get() = recovery.resumeMs ?: positionMs.takeIf { resumed }', 'get() = if (recovery.resumeMs != null) recovery.resumeMs else positionMs.takeIf { resumed }'))</_Session>
+      <!-- DotKt: comparing mixed-width arithmetic with the narrower type on the left throws InvalidCastException. -->
+      <_Session>$(_Session.Replace('position &gt;= duration * 0.9', '0.9 * duration &lt;= position'))</_Session>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(QuayPatched)PlayerSession.kt" Lines="$([MSBuild]::Escape($(_Session)))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <KotlinCompile Include="@(QuaySource->'$(QuayDir)%(Identity)')" Exclude="$(QuayDir)PlayerSession.kt" />
+      <KotlinCompile Include="$(QuayPatched)PlayerSession.kt" />
+    </ItemGroup>
+  </Target>
+</Project>
