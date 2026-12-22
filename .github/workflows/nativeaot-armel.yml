@@ -4,7 +4,7 @@ name: nativeaot-armel
 #  rootfs    Tizen 9 root file systems from Samsung's public packages: one to build against, one to run in
 #  native    the native half of the NativeAOT runtime pack, cross-built for armel (nobody publishes it)
 #  kotlin    HelloKotlin with DotKt, its JIT run, and the .NET 6 harness
-#  x64       the library on linux-x64, loaded by .NET 6 and .NET 10 processes
+#  x64       the library on linux-x64, loaded by .NET 6 and .NET 11 processes
 #  armel     hello world and HelloKotlin for armel, run under qemu by a C host and by Tizen 9's own .NET 6.0.9
 
 on:
@@ -79,6 +79,11 @@ jobs:
           mkdir /tizen9 && tar -xzf rootfs-build.tar.gz -C /tizen9
           git clone -q --depth 1 --branch v${{ matrix.dotnet }} https://github.com/dotnet/runtime.git /runtime
           cd /runtime
+          # glibc 2.30 on 32-bit ARM only has a 32-bit time_t, and so does the libssl built against it. The shim insists on
+          # 64 bits to tell the two apart at run time; here they always agree.
+          sed -i 's/^    c_static_assert_msg(sizeof(time_t) == 8, "Build requires 64-bit time_t.");/    if (sizeof(time_t) == 4) { g_libSslUses32BitTime = true; return; }/' \
+            src/native/libs/System.Security.Cryptography.Native/opensslshim.c
+          git diff --stat
           # .NET 10 does not list armel as a NativeAOT architecture; the property overrides that.
           ./build.sh -ci -arch armel -os linux -cross -c Release -s ${{ matrix.subset }} /p:NativeAotSupported=true
           mkdir -p $GITHUB_WORKSPACE/out
@@ -118,7 +123,6 @@ jobs:
         with:
           dotnet-version: |
             6.0.x
-            10.0.x
             11.0.x
       - name: Publish
         run: |
@@ -130,7 +134,7 @@ jobs:
           ls -la out/x64
       - name: Loaded by .NET 6
         run: dotnet out/harness/HelloAot.Harness.dll out/x64/libkotlinhello.so out/probes-jit.txt
-      - name: Loaded by .NET 10
+      - name: Loaded by .NET 11
         if: always()
         run: DOTNET_ROLL_FORWARD=LatestMajor dotnet out/harness/HelloAot.Harness.dll out/x64/libkotlinhello.so out/probes-jit.txt
       - uses: actions/upload-artifact@v4
@@ -139,7 +143,6 @@ jobs:
 
   armel:
     needs: [rootfs, native, kotlin]
-    if: ${{ !cancelled() && needs.rootfs.result == 'success' && needs.kotlin.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
