@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- api-version is the platform version (9.0), not the TizenFX API level (12). -->
+<manifest package="org.bierdav.perfscene" version="1.0.0" api-version="9.0" xmlns="http://tizen.org/ns/packages">
+  <profile name="tv" />
+  <ui-application appid="org.bierdav.perfscene" exec="PerfScene.dll" type="dotnet" multiple="false" nodisplay="false" taskmanage="true" launch_mode="single">
+    <label>Perf Scene</label>
+    <icon>PerfScene.png</icon>
+  </ui-application>
+  <privileges>
+    <!-- RemoteKeys.cs asks for the media keys. -->
+    <privilege>http://tizen.org/privilege/tv.inputdevice</privilege>
+  </privileges>
+</manifest>

@@ -113,9 +113,9 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 
 ## Skia from Kotlin (kotlin/SkiaScene, samples/SkiaScene)
 
-- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81) and `libskiko-linux-armel.so` match: all 965 imported functions are
+- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81 and .82, whose imports are the same) and `libskiko-linux-armel.so` match: all 965 imported functions are
   exported, and both come from the same skiko sources (Skia m159), although the versions in their names differ. Their
-  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-compose-deps`.
+  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-perf-deps`.
 - `DirectPInvoke` for `skiko` plus linking against `libskiko.so` makes a missing function a build error. `libtvscene.so` finds
   the library beside itself (RUNPATH `$ORIGIN`).
 - `org_jetbrains_skiko_clr_GLInterface_makeAssembled` takes the host's `tvs_get_proc_address` as it is. skiko's Kotlin API has
@@ -150,3 +150,55 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 - When a scene is disposed, a garbage collection runs before Skia's context closes. Otherwise the last screen's textures and
   about 40 objects per scene wait for the next full collection.
 - A panel that takes the focus must give it back itself when it closes; a `Dialog` does that by itself.
+
+## Measuring Compose (kotlin/PerfScene, samples/PerfScene)
+
+- OK starts 30 seconds of scripted keys: 162 presses at fixed times of the display's clock, sideways through eight rows of 20
+  posters, then up and down. The posters, the cache size (48 MB) and the script must stay as they are, or results no longer
+  compare. Every run ends on row 4, poster 20; `endRow` and `endColumn` in the result say so.
+- Results: on the screen, in dlog, and one JSON object per run in `perf.jsonl` in the app's data directory, with every frame's
+  time in a file beside it. The host draws the text, not Compose, so it is not measured.
+- "Frame time" is the drawing thread's work, without the GPU's. A TV that is slow in the GPU shows short frame times and many
+  dropped frames. Refreshes count as dropped when more than one and a half pass between two
+  frame calls.
+- These numbers include DotKt 0.9.41's slow lists: reading `size`, `isEmpty()` or `[i]` through `List<T>` costs about 1.5 µs and
+  0.9 KB each time (measured by the Compose port, not here). They are the baseline for the fix.
+- `BasicTextField`, Material's `TextField`, `AnimatedContent` and `togetherWith` throw on first use in Compose builds 82 to 84,
+  as the port reports. Keep them out of the scene until a later build is known to work.
+- The baseline, with DotKt 0.9.41, Compose build 82 and coil .20, in CI. The times say nothing about a TV:
+
+| | x64, .NET 6.0.36, 1080 lines | armel, Tizen's .NET 6.0.9 in QEMU, 270 lines |
+|---|---|---|
+| managed memory per drawn frame | 1,529 KB | 2,398 KB (three times the clock step per frame) |
+| garbage collections in the run, and pauses | 155/19/8, 0.36 s | 618/59/5, 2.5 s |
+| frame time: median, 95 %, worst | 1.4, 13.3, 39.1 ms | not useful |
+| process | 403 to 453 MB, Mesa included | 308 MB |
+
+- In CI compare the memory, not the times: between two runs on different machines the median went from 1.4 to 2.7 ms, while the
+  memory per frame stayed within 4 KB.
+- `libtvscene.so` is 19.7 MB on armel, with foundation, coil and 4 MB of posters.
+
+### What allocates the 1,530 KB per frame
+
+CI's job `allocations` samples the scroll test in the NativeAOT library itself: `tools/allocations/hook.c` sits between the
+generated code and the runtime's slow allocation path, and `report.py` sums up by owner, type, helper and caller. The sum of
+the samples agrees with the scene's own counter to 0.1 %, and the hook does not change what is allocated.
+
+| x64, DotKt 0.9.41, Compose build 82 | KB per drawn frame | |
+|---|---|---|
+| DotKt: collection reads by reflection (`size`, `isEmpty`, `[i]`, `indices`, iterators) | 1,192 | 78.0 % |
+| DotKt: mutable iterators and `add` by reflection, most of it in `kotlinFunctionObject` | 86 | 5.6 % |
+| DotKt: `CoroutineContext.plus`, which calls `minusKey` by reflection | 55 | 3.6 % |
+| DotKt: other | 50 | 3.2 % |
+| Compose's own objects, boxes and lambdas | 88 | 5.7 % |
+| coil and okio | 22 | 1.4 % |
+| skiko's bindings | 19 | 1.2 % |
+| coroutines, atomicfu | 16 | 1.1 % |
+| the scene and its measuring | 2 | 0.1 % |
+
+- 54 % of all bytes are strings, nearly all of them type names: NativeAOT builds `Type.FullName` anew on every call, and each
+  read compares several. `Type[]` from `GetInterfaces()` is another 22 %.
+- **Do not profile this on ordinary .NET.** It caches more of reflection and allocates 583 KB per frame on the drawing thread
+  where the library allocates 1,527.
+- NativeAOT's own allocation events have the right types and sizes but no stacks (.NET 11.0.0 on macOS, and the source of
+  `ep_rt_aot_walk_managed_stack_for_thread`).
