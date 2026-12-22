@@ -258,8 +258,8 @@ jobs:
             hello) net /app/HelloAot.Harness.dll /app/$LIB --boundary --no-stress ;;
           esac
 
-  # Garbage collections under load, in Tizen's .NET 6.0.9 alone (the control) and in both runtimes at once. Recorded, not
-  # required: stock qemu aborts in the control too. CoreCLR 6 returns from its thread suspension signal with bit 0
+  # Garbage collections under load, in Tizen's .NET 6.0.9 alone (the control) and in both runtimes at once. Not
+  # required with stock qemu, which aborts in the control too. CoreCLR 6 returns from its thread suspension signal with bit 0
   # (Thumb) set in the saved PC. An ARM CPU ignores that bit on the return; qemu keeps it and then asserts. The qemu of
   # the job above clears it. samples/AotProbe runs the same load on a TV.
   stress:
@@ -274,6 +274,7 @@ jobs:
           - { name: "fixed qemu, .NET alone", qemu: fixed, args: "--host-gc" }
           - { name: "fixed qemu, .NET alone, system calls", qemu: fixed, args: "--host-gc", strace: "-strace" }
           - { name: "fixed qemu, both", qemu: fixed, args: "/app/libkotlinhello.so /app/probes-jit.txt" }
+          - { name: "fixed qemu, libtvscene.so", qemu: fixed, test: SceneLibTest, args: "/app/libtvscene.so" }
     name: stress (${{ matrix.name }})
     steps:
       - uses: actions/download-artifact@v4
@@ -281,14 +282,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: kotlin, path: out }
       - uses: actions/download-artifact@v4
-        with: { name: so-kotlin-11.0.1, path: so }
+        with: { pattern: "so-*-11.0.1", path: so }
       - uses: actions/download-artifact@v4
         with: { name: qemu-arm }
       - name: Load
-        continue-on-error: true
+        continue-on-error: ${{ matrix.qemu == 'stock' }}
         run: |
           mkdir run && tar -xzf rootfs-run.tar.gz -C run
-          mkdir -p run/app run/proc run/dev run/tmp && cp so/libkotlinhello.so out/probes-jit.txt out/harness/HelloAot.Harness.dll run/app/
+          mkdir -p run/app run/proc run/dev run/tmp && cp so/so-kotlin-11.0.1/*.so so/so-scene-11.0.1/*.so out/probes-jit.txt out/harness/HelloAot.Harness.dll out/scene-lib-test/*.dll run/app/
           sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
           if [ ${{ matrix.qemu }} = stock ]; then
             sudo apt-get update -q && sudo apt-get install -yq qemu-user >/dev/null
@@ -299,8 +300,29 @@ jobs:
             Q="sudo timeout -s KILL 60 chroot run /qemu-arm ${{ matrix.strace }} "; A='${{ matrix.args }}'; D=/app
           fi
           N=/usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9
-          code=0; $Q$N/corerun -c $N $D/HelloAot.Harness.dll $A >log.txt 2>&1 || code=$?
+          code=0; $Q$N/corerun -c $N $D/${{ matrix.test || 'HelloAot.Harness' }}.dll $A >log.txt 2>&1 || code=$?
           tail -150 log.txt | cut -c1-300; echo "exit code $code"; exit $code
+
+  # For other branches and repositories: the static libraries to link with, and libtvscene.so.
+  publish:
+    needs: [armel]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: a }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for v in 10.0.16 11.0.1; do
+            mkdir pack-$v && cp a/armel-$v-*/* pack-$v/ && tar -czf nativeaot-linux-armel-$v.tar.gz -C pack-$v .
+          done
+          cp a/so-scene-11.0.1/libtvscene.so libtvscene.so
+          put() {
+            gh release view $1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create $1 -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "$2" --notes "$3"
+            gh release edit $1 -R "$GITHUB_REPOSITORY" --title "$2" --notes "$3"
+            gh release upload $1 -R "$GITHUB_REPOSITORY" --clobber "${@:4}"
+          }
+          put ci-nativeaot-armel "NativeAOT for linux-armel" "The native static libraries of .NET NativeAOT, built for soft-float ARM against Tizen 9.0 (glibc 2.30). ArmelPackDir of samples/kotlin-hello/HelloAot/NativeAotArmel.targets on the branch clr/aot; docs/clr-notes.md there explains it. Rolling build." nativeaot-linux-armel-*.tar.gz
+          put ci-clr-tvscene "libtvscene.so" "kotlin/DemoScene on the branch clr/aot: native/include/tvscene.h in Kotlin with NativeAOT, for Tizen 9.0 TVs (soft-float ARM, glibc 2.30). Rolling build. Not tried on a TV." libtvscene.so
 
   # samples/AotProbe: the same on a real TV.
   tpk:
@@ -382,5 +404,10 @@ jobs:
         run: |
           gh release view ci-clr-aot-probe -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create ci-clr-aot-probe -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
-              --title "AOT Probe" --notes "Rolling build of samples/AotProbe on the branch clr/aot: Kotlin compiled by DotKt and NativeAOT inside a Samsung TV's own .NET. Install it like the TV Probe (docs/tv-probe.md on the branch clr/probe)."
-          gh release upload ci-clr-aot-probe -R "$GITHUB_REPOSITORY" AotProbe.tpk --clobber
+              --title "AOT Probe" --notes "samples/AotProbe on the branch clr/aot: Kotlin compiled by DotKt and NativeAOT inside a Samsung TV's own .NET. Install it like the TV Probe (docs/tv-probe.md on the branch clr/probe)."
+          # Never replaced: people check and install this very file. For a new one, delete it from the release first.
+          if gh release view ci-clr-aot-probe -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx AotProbe.tpk; then
+            echo "The release has an AotProbe.tpk already."
+          else
+            gh release upload ci-clr-aot-probe -R "$GITHUB_REPOSITORY" AotProbe.tpk
+          fi

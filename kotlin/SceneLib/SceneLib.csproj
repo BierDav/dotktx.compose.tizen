@@ -21,6 +21,12 @@
     <!-- Made by samples/kotlin-hello/AotRoots: generic helpers that DotKt only reaches through reflection. -->
     <RdXmlFile Include="$(KotlinRoots)" Condition="'$(KotlinRoots)' != ''" />
   </ItemGroup>
+  <!-- Keeps every member of the Kotlin assemblies: what kotlinx.serialization's reified functions need, and the cure to
+       try first when something is missing only under NativeAOT. docs/clr-notes.md has the cost. -->
+  <ItemGroup Condition="'$(KotlinRootAll)' == 'true'">
+    <_KotlinAssembly Include="$(KotlinDir)/*.dll" />
+    <TrimmerRootAssembly Include="@(_KotlinAssembly->'%(Filename)')" />
+  </ItemGroup>
   <Target Name="WriteSceneFactory" BeforeTargets="CoreCompile">
     <PropertyGroup><_SceneFactoryFile>$(IntermediateOutputPath)SceneFactory.g.cs</_SceneFactoryFile></PropertyGroup>
     <WriteLinesToFile File="$(_SceneFactoryFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
