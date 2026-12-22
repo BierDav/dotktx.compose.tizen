@@ -103,5 +103,6 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
   samples/AotProbe is for.
 - Ordinary QEMU aborts in it (`(dc->base.pc_next & 1) == 0`), also with .NET 6.0.9 alone. CoreCLR 6 returns from its signal
   with bit 0 (Thumb) set in the PC; an ARM CPU ignores that, QEMU does not. CI builds a QEMU that clears the bit.
-- Not explained: an earlier form of the check without our library (two spinning threads, 100 collections) hung for two
-  minutes under the patched QEMU.
+- Do not poll with `Volatile.Read(ref x)` in a loop that calls nothing else. Tizen's .NET 6.0.9 then hangs in the next garbage
+  collection, without any library of ours (8 of 8 runs under the patched QEMU). The same loop on a `volatile` field passes
+  (4 of 4). Whether the TV does the same is not known, and neither is the reason.
