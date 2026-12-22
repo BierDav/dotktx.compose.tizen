@@ -30,7 +30,7 @@ internal sealed class Program : NUIApplication
         {
             try
             {
-                var services = new SceneServices(_player = new PlayerBridge(() => TizenMediaBackend.ForWindow(Window.Default)), Exit);
+                var services = new SceneServices(_player = new PlayerBridge(() => TizenMediaBackend.ForWindow(Window.Default), Log.Warn), Exit);
                 var dirs = Current.DirectoryInfo;
                 var scene = new NativeScene(services, dirs.Data.TrimEnd('/'), dirs.Cache.TrimEnd('/'), CultureInfo.CurrentUICulture.Name);
                 services.PlayerStateChanged += scene.SetPlayerState;
