@@ -1,8 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- kotlin/PerfScene without a screen. net6.0 like the TV, for the library made by NativeAOT. -->
+  <!-- kotlin/PerfScene without a screen. net6.0 like the TV, for the library made by NativeAOT. With KotlinDir (the scene's
+       assemblies) and SceneResources the scene runs in this process instead, on ordinary .NET, where it can be profiled. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net6.0</TargetFramework>
+    <TargetFramework Condition="'$(KotlinDir)' != ''">net10.0</TargetFramework>
     <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <RollForward>LatestMajor</RollForward>
     <Nullable>enable</Nullable>
@@ -11,6 +13,17 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../SkiaSceneTest/HeadlessGl.cs;../SkiaSceneTest/Screen.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(KotlinDir)' == ''">
     <ProjectReference Include="../../src/TvScene/TvScene.csproj" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(KotlinDir)' != ''">
+    <DefineConstants>$(DefineConstants);SCENE_IN_PROCESS;PERF_SCENE</DefineConstants>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(KotlinDir)' != ''">
+    <Compile Include="../ComposeSceneTest/InProcess.cs;../../src/TvScene/*.cs;../SceneLib/Exports.cs" />
+    <Reference Include="$(KotlinDir)/*.dll" Private="true" />
+    <EmbeddedResource Include="$(SceneResources)/*" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

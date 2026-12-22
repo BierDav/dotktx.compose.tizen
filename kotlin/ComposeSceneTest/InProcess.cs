@@ -4,7 +4,11 @@ using SceneLib;
 
 static class SceneFactory
 {
+#if PERF_SCENE
+    public static tvscene.TvScene Create(tvscene.SceneEnvironment e) => tvscene.perf.PerfSceneKt.createPerfScene(e);
+#else
     public static tvscene.TvScene Create(tvscene.SceneEnvironment e) => tvscene.compose.DemoScreenKt.createComposeScene(e);
+#endif
 }
 
 namespace DotKtX.Compose.Tizen.Host
