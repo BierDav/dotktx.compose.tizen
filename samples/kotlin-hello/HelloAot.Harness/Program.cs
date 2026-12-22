@@ -4,7 +4,20 @@ using System.Text;
 
 // Usage: HelloAot.Harness <library> [expected-probes.txt | --boundary]
 // --boundary: the library was built with -p:Kotlin=false, so only check the boundary.
+// HelloAot.Harness --host-gc: no library at all. The control for the GC check: this process's own runtime alone.
 // The scenario of HelloKotlin.Harness, but across the C ABI, plus checks of two runtimes in one process.
+if (args[0] == "--host-gc")
+{
+    var done = false;
+    var threads = Enumerable.Range(0, 2).Select(_ => new Thread(() => { long x = 0; while (!Volatile.Read(ref done)) x = x * 31 + 7; GC.KeepAlive(x); })).ToArray();
+    foreach (var t in threads) t.Start();
+    for (var i = 0; i < 100; i++) { GC.KeepAlive(new byte[5000]); GC.Collect(0); Thread.Sleep(1); }
+    Volatile.Write(ref done, true);
+    foreach (var t in threads) t.Join();
+    Console.WriteLine($"OK, {GC.CollectionCount(0)} collections without the library");
+    return 0;
+}
+
 unsafe
 {
     var path = Path.GetFullPath(args[0]);

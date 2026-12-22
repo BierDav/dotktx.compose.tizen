@@ -141,8 +141,35 @@ jobs:
         if: always()
         with: { name: x64, path: "publish.txt\nout/x64/*.so" }
 
+  qemu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: qemu-arm, key: qemu-arm-10.2.1-thumb-pc-1 }
+      - name: Build qemu-arm with the PC masked on sigreturn
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build pkg-config libglib2.0-dev python3-venv flex bison
+          mkdir q && curl -sSfL https://download.qemu.org/qemu-10.2.1.tar.xz | tar -xJ -C q --strip-components=1
+          cd q
+          python3 - <<'P'
+          p = "linux-user/arm/signal.c"
+          s = open(p).read()
+          a = "    cpsr_write(env, cpsr, CPSR_USER | CPSR_EXEC, CPSRWriteByInstr);\n\n    err |= !valid_user_regs(env);"
+          assert s.count(a) == 1
+          s = s.replace(a, a.replace("\n\n", "\n    env->regs[15] &= env->thumb ? ~1u : ~3u;\n\n"))
+          open(p, "w").write(s)
+          P
+          ./configure --target-list=arm-linux-user --static --disable-system --disable-tools --disable-docs >/dev/null
+          ninja -C build qemu-arm && cp build/qemu-arm ..
+      - uses: actions/upload-artifact@v4
+        with: { name: qemu-arm, path: qemu-arm }
+
   armel:
-    needs: [rootfs, native, kotlin]
+    needs: [rootfs, native, kotlin, qemu]
+    env:
+      TIZEN_NET: /usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -192,12 +219,23 @@ jobs:
           mkdir -p run/app run/proc run/dev run/tmp && cp out/armel/libkotlinhello.so out/probes-jit.txt out/harness/HelloAot.Harness.dll run/app/
           sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
           sudo timeout 120 chroot run /host /app/libkotlinhello.so
-      - name: Run in Tizen 9's own .NET 6.0.9 (qemu)
+      - name: Control, .NET 6.0.9 alone under stock qemu
+        continue-on-error: true
+        run: sudo timeout 120 chroot run $TIZEN_NET/corerun -c $TIZEN_NET /app/HelloAot.Harness.dll --host-gc
+      # CoreCLR 6 returns from its thread suspension signal with bit 0 (Thumb) set in the saved PC. An ARM CPU ignores
+      # that bit on the return; qemu keeps it and then asserts. This qemu clears it.
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - name: Control, .NET 6.0.9 alone under the fixed qemu
         run: |
-          N=/usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9
-          sudo timeout 600 chroot run /usr/bin/env -i HOME=/tmp DOTNET_EnableWriteXorExecute=0 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
-            $N/corerun -c $N /app/HelloAot.Harness.dll /app/libkotlinhello.so ${{ matrix.app == 'kotlin' && '/app/probes-jit.txt' || '--boundary' }} \
-            || sudo timeout 600 chroot run $N/corerun /app/HelloAot.Harness.dll /app/libkotlinhello.so ${{ matrix.app == 'kotlin' && '/app/probes-jit.txt' || '--boundary' }}
+          chmod +x qemu-arm && cp qemu-arm run/qemu-arm
+          sudo timeout 120 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET /app/HelloAot.Harness.dll --host-gc
+      - name: Run in Tizen 9's own .NET 6.0.9
+        run: |
+          for i in 1 2 3; do
+            sudo timeout 300 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET /app/HelloAot.Harness.dll \
+              /app/libkotlinhello.so ${{ matrix.app == 'kotlin' && '/app/probes-jit.txt' || '--boundary' }}
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "so-${{ matrix.app }}-${{ matrix.dotnet }}", path: out/armel/*.so }
