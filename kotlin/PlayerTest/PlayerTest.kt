@@ -26,7 +26,7 @@ import tvscene.ScenePlayerState
 import tvscene.TvScene
 import kotlin.coroutines.CoroutineContext
 
-private const val URL = "https://example.org/master.m3u8"
+internal const val URL = "https://example.org/master.m3u8"
 
 fun createPlayerTestScene(environment: SceneEnvironment): TvScene = PlayerTestScene(environment)
 
@@ -76,6 +76,7 @@ private class PlayerTestScene(private val env: SceneEnvironment) : TvScene {
             live()
             preload()
             disposeWhileOpening()
+            QuaySessionTest(scope, ::check) { what, player, condition -> until(what, player, 8_000L, condition) }.run()
             env.host.log(1, "player test finished")
         }
     }
