@@ -33,6 +33,7 @@ public sealed class PlayerService : IDisposable
     private bool _opened, _disposed;
     private (long PositionMs, long Command)? _wantedSeek;
     private bool _seeking;
+    private (long PositionMs, long Command) _runningSeek;
     private bool _platformBuffering, _stalled;
     private long _movedAt, _lastPosition;
     private long _cueStart, _cueEnd;
@@ -172,7 +173,13 @@ public sealed class PlayerService : IDisposable
             var open = s.Phase != PlayerPhase.Opening;
             var last = s.IsLive ? (s.Seekable.EndMs > 0 ? s.Seekable.EndMs : long.MaxValue) : open ? s.DurationMs : long.MaxValue;
             var target = Math.Max(0, Math.Min(positionMs, last));
-            _wantedSeek = (target, command);
+            if (open && _seeking && _runningSeek.PositionMs == target)
+            {
+                // Quay asks again every 500 ms until a seek lands. Doing it twice would only take longer.
+                _wantedSeek = null;
+                _runningSeek.Command = command;
+            }
+            else _wantedSeek = (target, command);
             if (open && !_seeking) start = _seeking = true;
             return s with { PositionMs = target, Phase = open ? PlayerPhase.Ready : s.Phase, Cue = null };
         }, command);
@@ -190,22 +197,23 @@ public sealed class PlayerService : IDisposable
     {
         while (true)
         {
-            (long PositionMs, long Command) seek;
+            long to;
             lock (_gate)
             {
                 if (_disposed) return;
-                seek = _wantedSeek!.Value;
+                _runningSeek = _wantedSeek!.Value;
                 _wantedSeek = null;
+                to = _runningSeek.PositionMs;
             }
-            await _backend.SeekAsync(seek.PositionMs).ConfigureAwait(false);
+            await _backend.SeekAsync(to).ConfigureAwait(false);
             var again = false;
             Update(s =>
             {
                 again = _wantedSeek != null;
                 if (again) return s;
                 _seeking = false;
-                (_movedAt, _stalled, _lastPosition) = (Stopwatch.GetTimestamp(), false, seek.PositionMs);
-                return Refresh(s with { SeekId = Math.Max(s.SeekId, seek.Command) });
+                (_movedAt, _stalled, _lastPosition) = (Stopwatch.GetTimestamp(), false, to);
+                return Refresh(s with { SeekId = Math.Max(s.SeekId, _runningSeek.Command) });
             });
             if (!again) return;
         }
