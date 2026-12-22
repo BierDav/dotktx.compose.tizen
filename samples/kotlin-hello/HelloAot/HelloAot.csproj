@@ -20,6 +20,8 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(Kotlin)' != 'false'">
     <Reference Include="$(KotlinDir)/*.dll" Private="true" />
+    <!-- Made by ../AotRoots: generic helpers that DotKt only reaches through reflection. -->
+    <RdXmlFile Include="$(KotlinRoots)" Condition="'$(KotlinRoots)' != ''" />
   </ItemGroup>
   <ItemGroup Condition="'$(Kotlin)' == 'false'">
     <Compile Remove="Exports.cs" />

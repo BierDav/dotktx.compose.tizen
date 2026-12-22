@@ -51,10 +51,11 @@ unsafe
     foreach (var t in spinners) t.Start();
     var hostGc = new Thread(() => { while (!Volatile.Read(ref stop)) { GC.KeepAlive(new byte[5000]); GC.Collect(0); Thread.Sleep(1); } });
     hostGc.Start();
-    var gcs = Lib.hello_gc(60);
+    var gcs = 0;
+    for (var i = 0; i < 100 && (gcs < 60 || GC.CollectionCount(0) < 30); i++) gcs += Lib.hello_gc(20);
     Volatile.Write(ref stop, true);
     foreach (var t in spinners.Append(hostGc)) t.Join();
-    Check($"garbage collections in both runtimes at once: library {gcs}, host {GC.CollectionCount(0)}", gcs >= 60);
+    Check($"garbage collections in both runtimes at once: library {gcs}, host {GC.CollectionCount(0)}", gcs >= 60 && GC.CollectionCount(0) >= 30);
     if (kotlin) Probes();
     Console.WriteLine(failures == 0 ? "OK" : $"FAILED ({failures})");
     return failures == 0 ? 0 : 1;
