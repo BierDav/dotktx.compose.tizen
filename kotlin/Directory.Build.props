@@ -12,6 +12,7 @@
     <CoilVersion Condition="'$(CoilVersion)' == ''">0.1.0-bierdav.22</CoilVersion>
     <!-- Minimums, so an app can bring newer ones. Compose UI's text is in packages only. -->
     <DotKtXComposeUiVersion>$(ComposeVersion)</DotKtXComposeUiVersion>
+    <!-- Without Compose UI, for DemoScene. -->
     <DotKtXComposeRuntimeVersion>0.1.7-bierdav.5</DotKtXComposeRuntimeVersion>
   </PropertyGroup>
 </Project>
