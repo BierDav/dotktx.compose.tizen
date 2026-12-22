@@ -6,7 +6,7 @@ name: scenes
 on:
   push:
     branches: [clr/aot]
-    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/PerfScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/scenes.yml"]
+    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/PerfScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "tools/allocations/**", "eng/**", ".github/workflows/scenes.yml"]
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -58,6 +58,9 @@ jobs:
             tar -xzf kotlin/packages/posters.tar.gz -C out/resources/Perf
             echo "$(git log -1 --format=%h), Compose $(ls kotlin/packages | sed -n 's/^DotKtX.AndroidX.Compose.Ui.\([0-9].*\).nupkg$/\1/p')" > out/resources/Perf/build.txt
             cat out/resources/Perf/build.txt
+            dotnet build kotlin/PerfSceneTest -c Release -o out/PerfJitTest -p:KotlinDir=$PWD/out/Perf -p:SceneResources=$PWD/out/resources/Perf
+            rm -r kotlin/PerfSceneTest/obj
+            dotnet build tools/allocations -c Release -o out/allocations
           fi
           dotnet build kotlin/${s}SceneTest -c Release -o out/${s}Test
       - uses: actions/upload-artifact@v4
@@ -123,6 +126,21 @@ jobs:
       - name: Test in .NET 6
         if: matrix.scene == 'Perf'
         run: DOTNET_ROLL_FORWARD=LatestPatch timeout 900 dotnet out/PerfTest/PerfSceneTest.dll out/x64/libtvscene.so 1080 17 pictures 3
+      # On ordinary .NET, because NativeAOT's stacks have no names. Compiled at once and optimized, like NativeAOT's code.
+      - name: Sample its allocations
+        if: matrix.scene == 'Perf' && !cancelled()
+        run: |
+          cp skiko/x64/libskiko.so out/PerfJitTest/; mkdir -p allocations/pictures
+          DOTNET_ROLL_FORWARD=LatestPatch DOTNET_TieredCompilation=0 \
+            DOTNET_EnableEventPipe=1 DOTNET_EventPipeOutputPath=$PWD/run.nettrace DOTNET_EventPipeOutputStreaming=1 DOTNET_EventPipeCircularMB=1024 \
+            DOTNET_EventPipeConfig='Microsoft-Windows-DotNETRuntime:0x80000000000:4,PerfSceneTest:0xffffffffffffffff:4' \
+            timeout 600 dotnet out/PerfJitTest/PerfSceneTest.dll - 1080 17 allocations/pictures | tee allocations/run.txt
+          ls -la run.nettrace
+          DOTNET_ROLL_FORWARD=LatestPatch dotnet out/allocations/allocations.dll run.nettrace allocations/samples.tsv | tee allocations/samples.txt
+          gzip allocations/samples.tsv
+      - uses: actions/upload-artifact@v4
+        if: matrix.scene == 'Perf' && !cancelled()
+        with: { name: allocations, path: allocations }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures-x64-${{ matrix.scene }}", path: pictures }
