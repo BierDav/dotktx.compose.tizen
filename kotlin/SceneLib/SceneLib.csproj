@@ -45,5 +45,6 @@
       Lines="static class SceneFactory { public static global::tvscene.TvScene Create(global::tvscene.SceneEnvironment e) => global::$(SceneFactory)(e)%3B }" />
     <ItemGroup><Compile Include="$(_SceneFactoryFile)" /></ItemGroup>
   </Target>
+  <Import Project="../../eng/NativeAotVersion.targets" />
   <Import Project="../../samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
 </Project>
