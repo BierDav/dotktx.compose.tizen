@@ -168,7 +168,7 @@ jobs:
       - name: Test in Tizen 9's own .NET 6.0.9
         run: |
           chmod +x qemu-arm; mkdir -p pictures; export QEMU=$PWD/qemu-arm
-          time timeout 900 tools/tizen9-armel/run.sh /tmp/tizen9 $PWD/out/test/SkiaSceneTest.dll $PWD/out/armel-count/libtvscene.so 60 $PWD/pictures
+          time timeout 900 tools/tizen9-armel/run.sh /tmp/tizen9 $PWD/out/test/SkiaSceneTest.dll $PWD/out/armel-count/libtvscene.so 500 $PWD/pictures 270
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pictures-armel, path: pictures }
