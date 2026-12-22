@@ -1,11 +1,12 @@
 name: scenes
 
-# kotlin/SkiaScene and kotlin/ComposeScene: libtvscene.so that draws with Skia, by itself and as a Compose UI, tested on
+# kotlin/SkiaScene, kotlin/ComposeScene and kotlin/PerfScene: libtvscene.so that draws with Skia, by itself, as a Compose
+# UI, and as a home screen that measures itself, tested on
 # Mesa's software renderers without a screen.
 on:
   push:
     branches: [clr/aot]
-    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/scenes.yml"]
+    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/PerfScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/scenes.yml"]
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -23,6 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0, ref: "${{ github.event.pull_request.head.sha }}" }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
       - uses: actions/setup-dotnet@v4
@@ -31,13 +33,19 @@ jobs:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           cd kotlin/packages
-          gh release download ci-clr-compose-deps -R $GITHUB_REPOSITORY
+          gh release download ci-clr-perf-deps -R $GITHUB_REPOSITORY
           sha256sum -c --quiet SHA256SUMS
       - run: |
-          for s in Skia Compose; do
+          for s in Skia Compose Perf; do
             dotnet build kotlin/${s}Scene -c Release -o out/$s
             dotnet run --project samples/kotlin-hello/AotRoots -- out/$s out/$s.rd.xml | tail -3
           done
+          # What each scene has built in. The posters are fixed, so that the scroll test's results compare.
+          for s in Skia Compose Perf; do mkdir -p out/resources/$s; cp kotlin/SkiaScene/resources/* out/resources/$s/; done
+          tar -xzf kotlin/packages/posters.tar.gz -C out/resources/Perf
+          echo "$(git log -1 --format=%h ${{ github.event.pull_request.head.sha }}), Compose $(ls kotlin/packages | sed -n 's/^DotKtX.AndroidX.Compose.Ui.\([0-9].*\).nupkg$/\1/p')" > out/resources/Perf/build.txt
+          cat out/resources/Perf/build.txt
+          dotnet build kotlin/PerfSceneTest -c Release -o out/PerfTest
           dotnet build kotlin/SkiaSceneTest -c Release -o out/SkiaTest
           dotnet build kotlin/ComposeSceneTest -c Release -o out/ComposeJitTest -p:KotlinDir=$PWD/out/Compose
           rm -r kotlin/ComposeSceneTest/obj
@@ -68,6 +76,7 @@ jobs:
         include:
           - { scene: Skia, factory: tvscene.skia.DemoContentKt.createSkiaScene }
           - { scene: Compose, factory: tvscene.compose.DemoScreenKt.createComposeScene }
+          - { scene: Perf, factory: tvscene.perf.PerfSceneKt.createPerfScene }
     env: { LIBGL_ALWAYS_SOFTWARE: "1" }
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +93,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq libegl1 libgles2 libgl1 libgl1-mesa-dri libegl-mesa0 libfontconfig1 >/dev/null
           s=${{ matrix.scene }}
           dotnet publish kotlin/SceneLib -c Release -r linux-x64 -o out/x64 -p:KotlinDir=$PWD/out/$s -p:KotlinRoots=$PWD/out/$s.rd.xml \
-            -p:SceneFactory=${{ matrix.factory }} -p:SceneResources=$PWD/kotlin/SkiaScene/resources -p:SkikoDir=$PWD/skiko/x64 > publish.txt || { grep -v 'warning IL' publish.txt; exit 1; }
+            -p:SceneFactory=${{ matrix.factory }} -p:SceneResources=$PWD/out/resources/$s -p:SkikoDir=$PWD/skiko/x64 > publish.txt || { grep -v 'warning IL' publish.txt; exit 1; }
           cp skiko/x64/libskiko.so out/x64/
           ls -la out/x64; readelf -d out/x64/libtvscene.so | grep -E 'NEEDED|RUNPATH|RPATH'; mkdir -p pictures
       - name: Test in .NET 6
@@ -108,6 +117,9 @@ jobs:
           code=0; $T ui 1080 pictures || code=1
           wait $c || code=1; wait $m || code=1
           cat contexts.txt memory.txt; exit $code
+      - name: Test in .NET 6
+        if: matrix.scene == 'Perf'
+        run: DOTNET_ROLL_FORWARD=LatestPatch timeout 900 dotnet out/PerfTest/PerfSceneTest.dll out/x64/libtvscene.so 1080 17 pictures 3
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures-x64-${{ matrix.scene }}", path: pictures }
@@ -189,7 +201,7 @@ jobs:
           rm -f kotlin/global.json
           s=${{ matrix.scene }}
           dotnet publish kotlin/SceneLib -c Release -r linux-arm -o out/armel -p:KotlinDir=$PWD/out/$s -p:KotlinRoots=$PWD/out/$s.rd.xml \
-            -p:SceneFactory=${{ matrix.factory }} -p:SceneResources=$PWD/kotlin/SkiaScene/resources -p:SkikoDir=$PWD/skiko/armel \
+            -p:SceneFactory=${{ matrix.factory }} -p:SceneResources=$PWD/out/resources/$s -p:SkikoDir=$PWD/skiko/armel \
             -p:RuntimeFrameworkVersion=$DOTNET_AOT -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build > publish.txt || { grep -v 'warning IL' publish.txt; exit 1; }
           cp skiko/armel/libskiko.so out/armel/
           for l in tvscene skiko; do eng/check-armel.sh out/armel/lib$l.so 2.30; done
@@ -201,6 +213,7 @@ jobs:
           chmod +x qemu-arm; mkdir -p pictures; export QEMU=$PWD/qemu-arm
           T="timeout 1300 tools/tizen9-armel/run.sh /tmp/tizen9 $PWD/out/${{ matrix.scene }}Test/${{ matrix.scene }}SceneTest.dll $PWD/out/armel/libtvscene.so"
           if [ ${{ matrix.scene }} = Skia ]; then time $T 500 $PWD/pictures 270; exit; fi
+          if [ ${{ matrix.scene }} = Perf ]; then time $T 270 50 $PWD/pictures; exit; fi
           # A frame of 1080 lines takes softpipe 6 s under QEMU.
           $T memory 135 10 >memory.txt 2>&1 & m=$!
           $T contexts 270 >contexts.txt 2>&1 & c=$!
@@ -211,7 +224,7 @@ jobs:
         if: always()
         with: { name: "pictures-armel-${{ matrix.scene }}", path: pictures }
 
-  # samples/SkiaScene, samples/ComposeScene: the scenes on a real TV.
+  # samples/SkiaScene, samples/ComposeScene, samples/PerfScene: the scenes on a real TV.
   tpk:
     needs: armel
     runs-on: ubuntu-24.04
@@ -242,7 +255,7 @@ jobs:
           for f in bin/$APP.dll bin/DotKtX.Compose.Tizen.Scene.dll lib/libtvscene.so lib/libskiko.so shared/res/$APP.png tizen-manifest.xml; do
             unzip -l $APP.tpk | grep -q " $f$" || { echo "::error::$f is missing"; exit 1; }
           done
-          [ "$(unzip -l $APP.tpk | grep -c '\.dll$')" = ${{ matrix.scene == 'Skia' && 2 || 4 }} ] || { echo "::error::other assemblies than expected"; exit 1; }
+          [ "$(unzip -l $APP.tpk | grep -c '\.dll$')" = ${{ matrix.scene == 'Compose' && 4 || 2 }} ] || { echo "::error::other assemblies than expected"; exit 1; }
       - name: Compile its methods on Tizen 9.0's .NET
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
