@@ -28,6 +28,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
@@ -45,6 +46,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -109,11 +111,31 @@ fun DemoScreen(font: FontFamily) {
             Box(Modifier.offset(48.dp, 340.dp)) { if (animated) MovingDot() }
             if (panel) Panel(Modifier.offset(240.dp, 60.dp)) { panel = false }
             if (dialog) Dialog(onDismissRequest = { dialog = false }) {
-                Box(Modifier.size(400.dp, 200.dp).drawBehind { drawRect(Color(0xFF106070)) }, Alignment.Center) {
+                Box(Modifier.moveFocusHere().size(400.dp, 200.dp).drawBehind { drawRect(Color(0xFF106070)) }, Alignment.Center) {
                     FocusBox("Close dialog", focusFirst = true) { dialog = false }
                 }
             }
         }
+    }
+}
+
+/**
+ * For the content of a dialog or popup: the arrows move the focus in there. ClrComposeHost (build 81) moves it in the main
+ * screen instead, behind the dialog. Remove this when it no longer does; ../ComposeSceneTest would notice.
+ */
+@Composable
+private fun Modifier.moveFocusHere(): Modifier {
+    val focus = LocalFocusManager.current
+    return onKeyEvent {
+        val direction = when (it.key) {
+            Key.DirectionUp -> FocusDirection.Up
+            Key.DirectionDown -> FocusDirection.Down
+            Key.DirectionLeft -> FocusDirection.Left
+            Key.DirectionRight -> FocusDirection.Right
+            else -> return@onKeyEvent false
+        }
+        if (it.type == KeyEventType.KeyDown) focus.moveFocus(direction)
+        true
     }
 }
 

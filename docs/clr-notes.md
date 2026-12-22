@@ -140,4 +140,8 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
   100 KB that a drawn frame allocates comes from there.
 - Keys: the UI gets every key first. What it leaves of the arrows moves the focus. Back that it leaves goes to
   `navigationevent` when released, which is what `NavigationBackHandler` and dialogs listen to, and otherwise to the host.
+- `ClrComposeHost` (build 81) moves the focus with an arrow in the main screen even while a dialog or popup is open. Until
+  that is fixed, a dialog's content needs `moveFocusHere()` of `DemoScreen.kt`.
+- When a scene is disposed, a garbage collection runs before Skia's context closes. Otherwise the last screen's textures and
+  about 40 objects per scene wait for the next full collection.
 - A panel that takes the focus must give it back itself when it closes; a `Dialog` does that by itself.

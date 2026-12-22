@@ -1,5 +1,6 @@
 package tvscene.skia
 
+import System.GC
 import System.IntPtr
 import System.Runtime.InteropServices.CallingConvention
 import System.Runtime.InteropServices.DllImportAttribute
@@ -104,6 +105,9 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
         if (!env.gl.hasContext()) context.abandon()
         content.dispose()
         closeSurface()
+        // What nobody closed, while its textures can still be freed.
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
         NativeReleaseQueue.drain()
         context.close()
         // What is collected later only has memory left to free, so any thread may.
