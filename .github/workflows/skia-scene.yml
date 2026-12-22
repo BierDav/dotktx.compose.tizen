@@ -3,8 +3,10 @@ name: skia-scene
 # kotlin/SkiaScene: libtvscene.so that draws with Skia, tested on Mesa's software renderers without a screen.
 on:
   push:
-    branches: [clr/skia-scene]
-    paths: ["kotlin/**", "samples/SkiaScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/skia-scene.yml"]
+    branches: [clr/aot]
+    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/skia-scene.yml"]
+  pull_request:
+    paths: *paths
   workflow_dispatch:
 
 permissions:
