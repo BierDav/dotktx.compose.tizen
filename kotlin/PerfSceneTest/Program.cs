@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -13,7 +12,7 @@ using DotKtX.Compose.Tizen.Host;
 using static Screen;
 
 /// <summary>
-/// PerfSceneTest &lt;libtvscene.so, or - in process&gt; &lt;height of the frames&gt; &lt;milliseconds between them on the display's clock&gt; &lt;directory for pictures&gt; [runs, 1]
+/// PerfSceneTest &lt;libtvscene.so&gt; &lt;height of the frames&gt; &lt;milliseconds between them on the display's clock&gt; &lt;directory for pictures&gt; [runs, 1]
 /// Uses kotlin/PerfScene like a person with a remote: waits for the posters, runs the scroll test, and checks the keys' work,
 /// the results and the files. Its times say nothing about a TV: Mesa draws on the CPU here.
 /// </summary>
@@ -28,7 +27,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        if (args[0] != "-") NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (_, _, _) => NativeLibrary.Load(Path.GetFullPath(args[0])));
+        NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (_, _, _) => NativeLibrary.Load(Path.GetFullPath(args[0])));
         int height = int.Parse(args[1]), runs = args.Length > 4 ? int.Parse(args[4]) : 1;
         _step = long.Parse(args[2]) * 1_000_000;
         var pictures = args[3];
@@ -74,7 +73,7 @@ internal static class Program
             clock.Restart();
             Press(RemoteKey.Enter);
             Frames(2_000); // the screen settles, then the test begins
-            Marks.Log.Begin();
+            var begin = Stopwatch.GetTimestamp();
             Frames(10_000);
             See();
             Save(pictures, "3-sideways");
@@ -83,7 +82,7 @@ internal static class Program
             See();
             Save(pictures, "4-further-down");
             for (var i = 0; i < 40 && !Host.Said("Test finished"); i++) Frames(1000);
-            Marks.Log.End();
+            Console.WriteLine($"scroll test from {begin} to {Stopwatch.GetTimestamp()} on the monotonic clock"); // for tools/allocations
             Console.WriteLine($"run {run} took {clock.Elapsed.TotalSeconds:0} s here");
             var said = Host.Last("perf: Test finished");
             Console.WriteLine("     " + said.Replace("\n", "\n     "));
@@ -196,15 +195,6 @@ internal static class Program
     }
 
     private static void See() => Screen.See((int)_surface.Framebuffer, _surface.Width, _surface.Height, _density);
-
-    /// <summary>For a profiler: where the scroll test begins and ends.</summary>
-    [EventSource(Name = "PerfSceneTest")]
-    private sealed class Marks : EventSource
-    {
-        public static readonly Marks Log = new();
-        [Event(1)] public void Begin() => WriteEvent(1);
-        [Event(2)] public void End() => WriteEvent(2);
-    }
 
     private sealed class Services : ISceneServices
     {
