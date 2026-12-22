@@ -1,0 +1,193 @@
+name: nativeaot-armel
+
+# Kotlin (DotKt) as a NativeAOT shared library for 32-bit soft-float ARM (Tizen TVs). See docs/nativeaot-armel.md.
+#  rootfs    Tizen 9 root file systems from Samsung's public packages: one to build against, one to run in
+#  native    the native half of the NativeAOT runtime pack, cross-built for armel (nobody publishes it)
+#  kotlin    HelloKotlin with DotKt, its JIT run, and the .NET 6 harness
+#  x64       the library on linux-x64, loaded by .NET 6 and .NET 10 processes
+#  armel     hello world and HelloKotlin for armel, run under qemu by a C host and by Tizen 9's own .NET 6.0.9
+
+on:
+  push:
+    branches: [clr/aot]
+    paths: ["samples/kotlin-hello/**", "eng/**", ".github/workflows/nativeaot-armel.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  rootfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: rootfs-*.tar.zst
+          key: tizen9-rootfs-${{ hashFiles('eng/tizen-rootfs.py') }}-2
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libarchive-tools
+          # The packages eng/common/cross/tizen-fetch.sh of dotnet/runtime takes, from the 9.0 release.
+          python3 eng/tizen-rootfs.py 9.0 build gcc gcc-devel-static glibc glibc-devel libicu-devel libatomic linux-glibc-devel \
+            libgcc libstdc++-devel libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 \
+            libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release &
+          python3 eng/tizen-rootfs.py 9.0 run glibc libgcc libstdc++ coreclr corefx-managed corefx-native libicu libopenssl11 tizen-release &
+          wait %1; wait %2
+          cat run/etc/tizen-release; ls build/usr/lib/gcc/*/*
+          for d in build run; do tar --zstd -cf rootfs-$d.tar.zst -C $d .; done
+      - uses: actions/upload-artifact@v4
+        with: { name: rootfs, path: rootfs-*.tar.zst, compression-level: 0 }
+
+  native:
+    needs: rootfs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        dotnet: ["11.0.1", "10.0.16"]
+        half: [runtime, libs]
+        include:
+          - { half: runtime, subset: clr.nativeaotruntime }
+          - { half: libs, subset: libs.native }
+    container:
+      # dotnet/runtime's own tizen_armel CI image, for its clang and CMake. Not for its root file system: that is
+      # Tizen 11 with glibc 2.40, and Tizen 9 has 2.30.
+      image: mcr.microsoft.com/dotnet-buildtools/prereqs:ubuntu-22.04-cross-armel-tizen@sha256:dd66d2f9df1d39ceffe0267bb67e0999719591152dbaf349258e52b4bf2c55eb
+      env:
+        ROOTFS_DIR: /tizen9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: out
+          key: armel-native-${{ matrix.dotnet }}-${{ matrix.half }}-${{ hashFiles('eng/tizen-rootfs.py') }}-2
+      - uses: actions/download-artifact@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with: { name: rootfs }
+      - name: Build ${{ matrix.subset }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tizen9 && tar --zstd -xf rootfs-build.tar.zst -C /tizen9
+          git clone -q --depth 1 --branch v${{ matrix.dotnet }} https://github.com/dotnet/runtime.git /runtime
+          cd /runtime
+          # .NET 10 does not list armel as a NativeAOT architecture; the property overrides that.
+          ./build.sh -ci -arch armel -os linux -cross -c Release -s ${{ matrix.subset }} /p:NativeAotSupported=true
+          mkdir -p $GITHUB_WORKSPACE/out
+          find artifacts/bin/coreclr/linux.armel.Release/aotsdk artifacts/bin/native/*armel* -maxdepth 1 \
+            \( -name '*.a' -o -name '*.o' \) -exec cp {} $GITHUB_WORKSPACE/out/ \; || true
+          ls -la $GITHUB_WORKSPACE/out
+      - uses: actions/upload-artifact@v4
+        with: { name: "armel-${{ matrix.dotnet }}-${{ matrix.half }}", path: out/*, if-no-files-found: error }
+
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet build samples/kotlin-hello/HelloKotlin -c Release -o out/net10
+      - name: JIT control (.NET 10), records the probe results the AOT runs are compared with
+        run: |
+          dotnet publish samples/kotlin-hello/HelloKotlin.Harness -c Release -f net10.0 -o out/harness10 \
+            -p:TargetFrameworks=net10.0 -p:KotlinNet10Dir=$PWD/out/net10
+          dotnet out/harness10/HelloKotlin.Harness.dll out/probes-jit.txt
+      - run: dotnet build samples/kotlin-hello/HelloAot.Harness -c Release -o out/harness
+      - uses: actions/upload-artifact@v4
+        with: { name: kotlin, path: out }
+
+  x64:
+    needs: kotlin
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            6.0.x
+            10.0.x
+            11.0.x
+      - name: Publish
+        run: |
+          rm -f samples/kotlin-hello/global.json
+          dotnet publish samples/kotlin-hello/HelloAot -c Release -r linux-x64 -p:KotlinDir=$PWD/out/net10 -o out/x64 2>&1 | tee publish.txt
+          grep -oE 'warning IL[0-9]+' publish.txt | sort | uniq -c
+          ls -la out/x64
+      - name: Loaded by .NET 6
+        run: dotnet out/harness/HelloAot.Harness.dll out/x64/kotlinhello.so out/probes-jit.txt
+      - name: Loaded by .NET 10
+        if: always()
+        run: DOTNET_ROLL_FORWARD=LatestMajor dotnet out/harness/HelloAot.Harness.dll out/x64/kotlinhello.so out/probes-jit.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: x64, path: "publish.txt\nout/x64/*.so" }
+
+  armel:
+    needs: [rootfs, native, kotlin]
+    if: ${{ !cancelled() && needs.rootfs.result == 'success' && needs.kotlin.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: hello, dotnet: "11.0.1", tfm: net11.0 }
+          - { app: hello, dotnet: "10.0.16", tfm: net10.0 }
+          - { app: kotlin, dotnet: "11.0.1", tfm: net11.0 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: rootfs }
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "armel-${{ matrix.dotnet }}-*", merge-multiple: true, path: pack }
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ matrix.tfm == 'net11.0' && '11.0.x' || '10.0.x' }}
+      - name: Tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq lld llvm clang qemu-user-static binfmt-support
+          for d in build run; do mkdir $d && tar --zstd -xf rootfs-$d.tar.zst -C $d; done
+          for f in pack/*.a pack/*.o; do
+            ! readelf -A "$f" 2>/dev/null | grep -q 'Tag_ABI_VFP_args: VFP registers' || { echo "HARD-FLOAT: $f"; exit 1; }
+          done
+      - name: Publish
+        run: |
+          rm -f samples/kotlin-hello/global.json
+          dotnet publish samples/kotlin-hello/HelloAot -c Release -r linux-arm -o out/armel \
+            -p:AotFramework=${{ matrix.tfm }} -p:RuntimeFrameworkVersion=${{ matrix.dotnet }} \
+            -p:Kotlin=${{ matrix.app == 'kotlin' }} -p:KotlinDir=$PWD/out/net10 \
+            -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build 2>&1 | grep -v 'warning IL'
+          ls -la out/armel
+      - name: ABI, glibc and kernel helper check
+        run: eng/check-armel.sh out/armel/kotlinhello.so 2.30
+      - name: Run in a C process (qemu, Tizen 9 root file system)
+        run: |
+          GCC=$(ls -d build/usr/lib/gcc/*/9*)
+          clang --target=armv7l-tizen-linux-gnueabi -mfloat-abi=softfp --sysroot=$PWD/build -fuse-ld=lld -B$GCC -L$GCC \
+            -O1 samples/kotlin-hello/HelloAot.Harness/host.c -o run/host -ldl -lm
+          mkdir -p run/app run/proc run/dev run/tmp && cp out/armel/kotlinhello.so out/probes-jit.txt out/harness/HelloAot.Harness.dll run/app/
+          sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
+          sudo timeout 120 chroot run /host /app/kotlinhello.so
+      - name: Run in Tizen 9's own .NET 6.0.9 (qemu)
+        run: |
+          N=/usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9
+          sudo timeout 600 chroot run /usr/bin/env -i HOME=/tmp DOTNET_EnableWriteXorExecute=0 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            $N/corerun -c $N /app/HelloAot.Harness.dll /app/kotlinhello.so ${{ matrix.app == 'kotlin' && '/app/probes-jit.txt' || '--boundary' }} \
+            || sudo timeout 600 chroot run $N/corerun /app/HelloAot.Harness.dll /app/kotlinhello.so ${{ matrix.app == 'kotlin' && '/app/probes-jit.txt' || '--boundary' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "so-${{ matrix.app }}-${{ matrix.dotnet }}", path: out/armel/*.so }
