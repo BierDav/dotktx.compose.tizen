@@ -30,11 +30,13 @@ internal static class Program
     private static float _density;
     private static long _time = 1_000_000_000;
     private static int _height;
+    private static bool _inProcess;
 
     private static int Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        if (args[0] != "-") NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (_, _, _) => NativeLibrary.Load(Path.GetFullPath(args[0])));
+        _inProcess = args[0] == "-";
+        if (!_inProcess) NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (_, _, _) => NativeLibrary.Load(Path.GetFullPath(args[0])));
         _height = args.Length > 2 ? int.Parse(args[2]) : 1080;
         var last = args.Length > 3 ? args[3] : null;
         _gl = new HeadlessGl();
@@ -196,12 +198,28 @@ internal static class Program
             clock.Restart();
             var n = Exercise();
             if (round > 0) (frames, time) = (frames + n, time + clock.Elapsed.TotalMilliseconds);
+            if (_inProcess)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                Frame(); // frees what was collected
+            }
             Info();
             used.Add(NativeHeap() / 1024);
             objects.Add(Host.Objects());
         }
         Console.WriteLine($"     native KB: {string.Join(" ", used)}");
         Console.WriteLine($"     Skia objects: {string.Join(" ", objects)}");
+        if (_inProcess)
+        {
+            // Nothing waits for a collection here, so this is exact.
+            var growth = (used[^1] - used[rounds / 2]) * 1024 / (frames / 2);
+            Check($"no leak over {frames} drawn frames: the native heap grows by {growth} bytes per frame", growth < 100);
+            Check("no Skia object leaks", Math.Abs(objects[^1] - objects[rounds / 2]) <= 3);
+            Console.WriteLine($"cost: {Host.Logged("compose: ")}; {time / frames:0.00} ms per drawn frame of {_height} lines with GL");
+            _scene.Dispose();
+            return;
+        }
         // The library's garbage collections come when they want, so rounds differ; the later half must not lie above the one before.
         long Highest(IEnumerable<long> v) => v.Max();
         var half = rounds / 2;
@@ -246,7 +264,8 @@ internal static class Program
             thread.Join();
             _gl.Destroy();
         }
-        Check($"several scenes leave no more objects behind than one: {left}, then {Host.Objects()}", Host.Objects() <= left + 10);
+        // Compose's font caches are global and have 16 places; with them full it is about 130.
+        Check($"a scene leaves {left} Skia objects in caches, several leave {Host.Objects()}", Host.Objects() < 160);
     }
 
     /// <summary>A bit of everything; the focus starts and ends on the first box. Returns the frames drawn.</summary>
