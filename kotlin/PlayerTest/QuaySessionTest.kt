@@ -31,6 +31,11 @@ internal class QuaySessionTest(
 
         override suspend fun open(videoId: String): PlayerStream {
             delay(20L)
+            return next(videoId)
+        }
+
+        // Not in open: DotKt 0.9.42-bierdav.5 can't compile `count { … }` in this suspend function (ilemit: unscoped CIR type 'System.Type').
+        private fun next(videoId: String): PlayerStream {
             opened += videoId
             val own = streams.getValue(videoId)
             return own[(opened.count { it == videoId } - 1).coerceAtMost(own.size - 1)]
