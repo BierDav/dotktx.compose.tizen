@@ -3,5 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>SceneApi</AssemblyName>
+    <PackageId>DotKtX.Compose.Tizen.SceneApi</PackageId>
+    <Description>What a Kotlin scene for a Tizen TV implements and gets (tvscene.h without the pointers).</Description>
   </PropertyGroup>
 </Project>

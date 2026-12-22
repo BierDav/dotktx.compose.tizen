@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../TvScene/TvScene.csproj" />
+    <ProjectReference Include="../DotKtX.Compose.Tizen.Player/DotKtX.Compose.Tizen.Player.csproj" />
   </ItemGroup>
 
   <!-- Native libraries we ship ourselves (libtvscene.so, libskiko.so; soft-float armel), placed in the TPK's lib/

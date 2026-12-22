@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import tvscene.SceneEnvironment
 import tvscene.SceneKey
+import tvscene.ScenePlayerCommand
 import tvscene.ScenePlayerState
 import tvscene.SceneTrack
 import tvscene.TvScene
@@ -120,6 +121,7 @@ class DemoScene(private val env: SceneEnvironment) : TvScene {
     private val durationMs = mutableStateOf(0L)
     private val sweep = mutableStateOf(0f)
     private var requestId = 0
+    private var commandId = 0L
     private var inRect = false
     private var frames = 0L
     private var exitJob: Job? = null
@@ -219,7 +221,8 @@ class DemoScene(private val env: SceneEnvironment) : TvScene {
                 command(if (playWhenReady.value) PLAYER_PAUSE else PLAYER_PLAY)
             } else {
                 requestId++
-                env.host.player(PLAYER_OPEN, DEMO_URL, 60_000L, requestId, -1, 0f, true)
+                env.host.player(ScenePlayerCommand(PLAYER_OPEN, requestId, 1L, url = DEMO_URL, headers = "Cookie: stub=ä\nUser-Agent: stub", positionMs = 60_000L, flag = true))
+                commandId = 1L
                 command(PLAYER_SET_VOLUME, 0.75f)
             }
             1 -> {
@@ -234,7 +237,10 @@ class DemoScene(private val env: SceneEnvironment) : TvScene {
         }
     }
 
-    private fun command(type: Int, value: Float = 0f) = env.host.player(type, null, 0L, 0, -1, value, false)
+    private fun command(type: Int, value: Float = 0f) {
+        commandId += 1L
+        env.host.player(ScenePlayerCommand(type, requestId, commandId, value = value))
+    }
 
     override fun playerState(state: ScenePlayerState) {
         if (state.requestId != requestId) return
@@ -247,6 +253,10 @@ class DemoScene(private val env: SceneEnvironment) : TvScene {
             tracks("audio", state.audioTracks)
             tracks("subtitle", state.subtitleTracks)
             if (state.cue != null || state.error != null) info("cue ${state.cue ?: "(none)"} error ${state.error ?: "(none)"}")
+            info(
+                "command ${state.commandId} seek ${state.seekId} buffered ${state.bufferedStartMs}-${state.bufferedEndMs} " +
+                    "live ${if (state.isLive) 1 else 0} ${state.seekableStartMs}-${state.seekableEndMs} error kind ${state.errorKind}",
+            )
         }
         phase.value = state.phase
         playWhenReady.value = state.playWhenReady

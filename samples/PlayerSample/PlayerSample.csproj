@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Plays an HLS stream on the video plane under a transparent NUI window with a text overlay: checks the
+       player backend on a TV before the Compose scene exists. Builds an unsigned .tpk. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0-tizen9.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>QuayPlayerSample</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/DotKtX.Compose.Tizen.Player/DotKtX.Compose.Tizen.Player.csproj" />
+  </ItemGroup>
+</Project>
