@@ -16,6 +16,8 @@ internal static unsafe class NativeChecks
     public static IEnumerable<Action> All(Report r, string libDir)
     {
         var path = Path.Combine(libDir, "libtvprobe.so");
+        // First, while nothing has loaded the library by its path: later its name would always be found.
+        yield return () => r.RunRisky("DllImport by name", ByName);
         yield return () => r.RunRisky("Our .so loads", () => LoadLibrary(path));
         yield return () => r.RunRisky("Float arguments", FloatArguments);
         yield return () => r.RunRisky("Callbacks from native", Callbacks);
@@ -26,7 +28,6 @@ internal static unsafe class NativeChecks
     public static IEnumerable<Action> Details(Report r, string libDir)
     {
         yield return () => r.RunRisky("Largest free range", LargestRange);
-        yield return () => r.Run("DllImport by name", () => (ByName(), Verdict.Good));
         yield return () => r.Run("Package lib/", () => string.Join(", ", Directory.GetFiles(libDir).Select(Path.GetFileName)) + "  in " + libDir);
     }
 
@@ -38,7 +39,7 @@ internal static unsafe class NativeChecks
 
     private static (string, Verdict) LoadLibrary(string path)
     {
-        _lib = NativeLibrary.Load(path);
+        _lib = Open(path);
         var convention = ((delegate* unmanaged[Cdecl]<int>)Export("tvp_float_convention"))();
         return ($"yes, {convention switch { 1 => "soft-float (armel) build", 2 => "hard-float build", _ => "not a 32-bit ARM build" }}", Verdict.Good);
     }
@@ -78,8 +79,8 @@ internal static unsafe class NativeChecks
     private static (string, Verdict) HardFloat(string path)
     {
         IntPtr lib;
-        try { lib = NativeLibrary.Load(path); }
-        catch (Exception e) when (e is DllNotFoundException or BadImageFormatException) { return ("does not load: " + Report.Describe(e), Verdict.Info); }
+        try { lib = Open(path); }
+        catch (DllNotFoundException e) { return ("does not load: " + e.Message, Verdict.Info); }
         var add = ((delegate* unmanaged[Cdecl]<float, float, float>)NativeLibrary.GetExport(lib, "tvp_addf"))(1.5f, 2.25f);
         return (add == 6f ? "loads and gets floats right: this .NET is hard-float (armhf)" : $"loads but gets floats wrong ({add} instead of 6): this .NET is soft-float (armel)", Verdict.Info);
     }
@@ -106,7 +107,23 @@ internal static unsafe class NativeChecks
 
     [DllImport("tvprobe")] private static extern int tvp_float_convention();
 
-    // Whether the TV's launcher puts lib/ on the search path. By now the library is loaded, but by its full path.
+    // Whether the TV's launcher puts lib/ on the search path. If not, the host has to load by full path.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static string ByName() => $"[DllImport(\"tvprobe\")] finds lib/libtvprobe.so by itself ({tvp_float_convention()})";
+    private static (string, Verdict) ByName()
+    {
+        try { return ($"[DllImport(\"tvprobe\")] finds the library in lib/ by itself ({tvp_float_convention()})", Verdict.Info); }
+        catch (DllNotFoundException) { return ("[DllImport(\"tvprobe\")] does not look in lib/, a full path is needed", Verdict.Info); }
+    }
+
+    [DllImport("libdl.so.2")] private static extern IntPtr dlopen(string path, int flags);
+    [DllImport("libdl.so.2")] private static extern IntPtr dlerror();
+
+    // Not NativeLibrary.Load: it tries variations of the name and reports the error of the last one.
+    private static IntPtr Open(string path)
+    {
+        const int now = 2;
+        dlerror(); // binds the function now: .NET doing that after dlopen would clear the error
+        var lib = dlopen(path, now);
+        return lib != IntPtr.Zero ? lib : throw new DllNotFoundException(Marshal.PtrToStringAnsi(dlerror()) ?? "no reason given");
+    }
 }

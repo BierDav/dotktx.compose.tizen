@@ -34,7 +34,9 @@ internal static unsafe class SystemChecks
         yield return () => r.Run(".NET memory limit", () =>
         {
             var gc = GC.GetGCMemoryInfo();
-            return $"{Mb(gc.TotalAvailableMemoryBytes)} for the GC heap, server GC {System.Runtime.GCSettings.IsServerGC}";
+            // .NET 6 sign-extends a 32-bit size here.
+            var bytes = gc.TotalAvailableMemoryBytes < 0 ? unchecked((uint)gc.TotalAvailableMemoryBytes) : gc.TotalAvailableMemoryBytes;
+            return $"{Mb(bytes)} for the GC heap, server GC {System.Runtime.GCSettings.IsServerGC}";
         });
         yield return () => r.Run("Dynamic code", () => $"supported {RuntimeFeature.IsDynamicCodeSupported}, compiled {RuntimeFeature.IsDynamicCodeCompiled}");
         yield return () => r.Run("Process", () => $"{Status("VmRSS")} resident, {Status("Threads")} threads, address space limit {Limit("Max address space")}, open files {Limit("Max open files")}");
@@ -64,9 +66,9 @@ internal static unsafe class SystemChecks
     private static string TizenFxVersion()
     {
         var nui = typeof(Tizen.NUI.NUIApplication).Assembly;
-        var version = nui.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
-            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
-        return $"Tizen.NUI {version ?? nui.GetName().Version?.ToString()}  ({nui.Location})";
+        var file = nui.GetCustomAttributes(typeof(System.Reflection.AssemblyFileVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyFileVersionAttribute>().FirstOrDefault()?.Version;
+        return $"Tizen.NUI {nui.GetName().Version}, file version {file ?? "?"}, built {File.GetLastWriteTimeUtc(nui.Location):yyyy-MM-dd}, {nui.Location}";
     }
 
     private static string Loader(string path) => File.Exists(path) ? "exists, " + Elf(path) : "does not exist";
