@@ -1,0 +1,124 @@
+name: tv-probe
+
+on:
+  push:
+    branches: [clr/probe, main]
+    paths: ['samples/TvProbe/**', 'tools/tizen9-armel/**', '.github/workflows/tv-probe.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+    defaults:
+      run:
+        working-directory: samples/TvProbe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Native libraries
+        run: |
+          python3 -m venv /tmp/zig && /tmp/zig/bin/pip -q install ziglang==0.13.0
+          ZIG="/tmp/zig/bin/python -m ziglang" native/build.sh native/out
+          for f in native/out/*.so; do echo "== $f"; readelf -h "$f" | grep Flags; readelf -d "$f" | grep NEEDED || true; done
+          readelf -h native/out/libtvprobe.so | grep -q 'soft-float ABI'
+          readelf -h native/out/libtvprobe_hf.so | grep -q 'hard-float ABI'
+          # Tizen 9.0 has glibc 2.30.
+          newest=$(readelf -V native/out/libtvprobe.so | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+          echo "newest glibc symbol version: $newest"
+          [ "$(printf '%s\nGLIBC_2.30\n' "$newest" | sort -V | tail -1)" = GLIBC_2.30 ]
+      - name: Install the Tizen workload
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
+          sudo bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+          dotnet workload list
+      - name: Build the TPK
+        run: dotnet build TvProbe.csproj -c Release
+      - name: Check the TPK
+        run: |
+          mkdir -p out
+          cp bin/Release/net6.0-tizen9.0/*.tpk out/TvProbe.tpk
+          unzip -l out/TvProbe.tpk
+          unzip -p out/TvProbe.tpk tizen-manifest.xml
+          for f in bin/TvProbe.dll lib/libtvprobe.so lib/libtvprobe_hf.so shared/res/TvProbe.png tizen-manifest.xml; do
+            unzip -l out/TvProbe.tpk | grep -q " $f$" || { echo "::error::$f is missing"; exit 1; }
+          done
+          [ "$(unzip -l out/TvProbe.tpk | grep -c '\.dll$')" = 1 ] || { echo "::error::the probe must ship no other assembly"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TvProbe.tpk
+          path: samples/TvProbe/out/TvProbe.tpk
+
+  # The checks that need no screen, on Tizen 9.0's own armel .NET 6.0.9 and glibc 2.30; and every method of the app
+  # compiled there against the TV profile's TizenFX 12.
+  tizen9-qemu:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/tizen9/.rpms
+          key: tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: TvProbe.tpk
+      - name: Run the probe's checks
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          mkdir /tmp/app && unzip -q TvProbe.tpk -d /tmp/app
+          set -o pipefail
+          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 /tmp/app/bin/TvProbe.dll --console /tmp/app/lib | tee /tmp/report.txt
+          grep -q '\.NET: 6\.0\.9' /tmp/report.txt
+          grep -q 'glibc: 2\.30' /tmp/report.txt
+          grep -q '\[Good\] Float arguments: correct' /tmp/report.txt
+          grep -q '\[Good\] Callbacks from native: ' /tmp/report.txt
+          grep -q '\[Good\] Executable memory: ' /tmp/report.txt
+
+  # Whether Apps2Samsung (the version nixpkgs has) takes a .tpk, with its Tizen certificate, which needs no account.
+  apps2samsung:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: 3.3.1
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TvProbe.tpk
+      - name: Sign the TPK
+        run: |
+          curl -sSfL "https://github.com/Apps2Samsung/Apps2Samsung/releases/download/v$VERSION/Apps2Samsung.Cli-v$VERSION-linux-x64.tar.gz" | tar xz
+          cli=$(find . -name apps2samsung-cli -type f | head -1)
+          "$cli" sign TvProbe.tpk -o signed.tpk --tizen-cert public --yes
+          unzip -l signed.tpk
+          unzip -p signed.tpk author-signature.xml | grep -q TvProbe.dll
+          unzip -p signed.tpk signature1.xml | grep -q TvProbe.dll
+
+  publish:
+    needs: [build, tizen9-qemu, apps2samsung]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TvProbe.tpk
+      - name: Publish to release ci-clr-probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ci-clr-probe -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-clr-probe -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "TV Probe" --notes "Rolling build of the TV probe. How to install it: docs/tv-probe.md on the branch clr/probe."
+          gh release upload ci-clr-probe -R "$GITHUB_REPOSITORY" TvProbe.tpk --clobber

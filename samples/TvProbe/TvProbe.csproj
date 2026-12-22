@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A one-screen report about a Samsung TV (docs/tv-probe.md). net6.0-tizen9.0 because Samsung's TVs run .NET 6
+       up to Tizen 9.0, and TizenFX 12, which that framework compiles against, is what Tizen 9.0 has: NUI members
+       changed their signatures between API levels, so an older level would be less safe, not more. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0-tizen9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>10</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>TvProbe</RootNamespace>
+    <AssemblyName>TvProbe</AssemblyName>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- Built by native/build.sh. -->
+  <ItemGroup>
+    <TizenTpkUserIncludeFiles Include="native\out\*.so" TizenTpkSubDir="lib" />
+  </ItemGroup>
+
+</Project>
