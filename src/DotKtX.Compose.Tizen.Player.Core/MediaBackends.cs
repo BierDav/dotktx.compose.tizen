@@ -10,6 +10,8 @@ public interface IVideoPlane
 
     /// <summary>Shows the video over the whole window, letterboxed.</summary>
     void FillWindow();
+
+    void SetVideoVisible(bool visible);
 }
 
 /// <summary>

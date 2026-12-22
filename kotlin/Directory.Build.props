@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
-    <DotKtXAtomicFUVersion>[0.9.17]</DotKtXAtomicFUVersion>
-    <DotKtXCoroutinesVersion>[0.9.16]</DotKtXCoroutinesVersion>
+    <DotKtXAtomicFUVersion>[0.9.21]</DotKtXAtomicFUVersion>
+    <DotKtXCoroutinesVersion>[0.9.19]</DotKtXCoroutinesVersion>
   </PropertyGroup>
 </Project>

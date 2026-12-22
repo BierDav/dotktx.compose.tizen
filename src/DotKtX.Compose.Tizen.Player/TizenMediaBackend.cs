@@ -45,6 +45,8 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
 
     public void FillWindow() => _player.DisplaySettings.Mode = PlayerDisplayMode.LetterBox;
 
+    public void SetVideoVisible(bool visible) => _player.DisplaySettings.IsVisible = visible;
+
     public async Task OpenAsync(string uri, long startPositionMs)
     {
         if (_player.State != PlayerState.Idle) _player.Unprepare();

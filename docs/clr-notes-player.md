@@ -1,13 +1,13 @@
 # CLR notes: player workstream
 
-What we learned about DotKt (0.9.37, net10.0) and the Tizen workload while building the player
+What we learned about DotKt (0.9.37 to 0.9.41, net10.0) and the Tizen workload while building the player
 (`kotlin/player`, `src/DotKtX.Compose.Tizen.Player*`).
 
 ## DotKt interop: worked the first time
 
 All of these pass in CI (`kotlin/player-smoke`):
 
-- **DotKt.Sdk.Mpp project referencing a C# net8.0 project** (`ProjectReference` to a `.csproj`) from
+- **DotKt.Sdk.Mpp project referencing a C# net6.0 project** (`ProjectReference` to a `.csproj`) from
   net10.0. `import DotKtX.Compose.Tizen.Player.PlayerService` resolves.
 - **C# `record` properties** (`s.PositionMs`, `s.Error` as `String?` under `<Nullable>enable</Nullable>`).
 - **`IReadOnlyList<TrackInfo>`**: `.Count` and the indexer `list[i]`.
@@ -29,8 +29,7 @@ All of these pass in CI (`kotlin/player-smoke`):
 
 ## Tizen workload (Samsung.Tizen.Sdk 10.0.131 on ubuntu-latest, .NET 8 SDK)
 
-- `net8.0-tizen` **requires `api-version="12"`** in `tizen-manifest.xml`. With `9`, packaging fails with
-  "Current target framework net8.0-tizen is not supported in this api-version". (Tizen 9.0 = API 12.)
+- The player targets `net6.0-tizen9.0` with `api-version="9.0"`, the platform version. See clr-notes.md for why.
 - `Window.Instance` is obsolete in API 12. Use `Window.Default`.
 - `Tizen.Multimedia.Player`, `Display(Tizen.NUI.Window)`, `PlayerDisplayMode.Roi`, `SubtitleUpdated`,
   `AudioTrackInfo` / `SubtitleTrackInfo` and `SetPlayPositionAsync(int, bool)` all compile against the
@@ -38,6 +37,5 @@ All of these pass in CI (`kotlin/player-smoke`):
 
 ## Still blocked
 
-- The Kotlin assembly targets **net10.0**, and the TV runs .NET 8, so it cannot ship in the TPK until
-  DotKt can target net8.0 (workstream `dotkt-net8`). The C# half (service + backend) already builds for
-  `net8.0-tizen`.
+- The Kotlin assembly targets **net10.0**, and the TV has .NET 6. It gets there as a NativeAOT library that talks to the
+  C# half through the C ABI, so `TvPlayer` needs an actual that uses `tvs_player_command` and `tvs_player_state`.

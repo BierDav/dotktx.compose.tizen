@@ -6,8 +6,8 @@ player is the TV's own media engine, reached from .NET. The work splits into thr
 
 | Layer | Where | What |
 |---|---|---|
-| `IMediaBackend` + `PlayerService` (C#, net8.0) | `src/DotKtX.Compose.Tizen.Player.Core/` | platform-neutral state machine: synchronous commands, one immutable `PlayerSnapshot`, a `Changed` event, a 250 ms position ticker while playing. Includes `FakeMediaBackend`. |
-| `TizenMediaBackend` (C#, net8.0-tizen) | `src/DotKtX.Compose.Tizen.Player/` | `IMediaBackend` over `Tizen.Multimedia.Player`, which renders to the TV's video plane (`Display(NUI Window)`, letterbox or ROI). |
+| `IMediaBackend` + `PlayerService` (C#, net6.0) | `src/DotKtX.Compose.Tizen.Player.Core/` | platform-neutral state machine: synchronous commands, one immutable `PlayerSnapshot`, a `Changed` event, a 250 ms position ticker while playing. Includes `FakeMediaBackend`. |
+| `TizenMediaBackend` (C#, net6.0-tizen9.0) | `src/DotKtX.Compose.Tizen.Player/` | `IMediaBackend` over `Tizen.Multimedia.Player`, which renders to the TV's video plane (`Display(NUI Window)`, letterbox or ROI). |
 | `TvPlayer` (Kotlin, DotKt MPP) | `kotlin/player/` | `common/`: the API Quay's `PlayerSession` needs, as `StateFlow<TvPlayerState>`. `clr/`: calls `PlayerService` directly (`import DotKtX.Compose.Tizen.Player.PlayerService`) and maps snapshots onto the flow. |
 
 `samples/PlayerSample` is a NUI app that builds as a TPK. It plays an HLS stream on the video plane
@@ -25,6 +25,19 @@ CI (`.github/workflows/tizen-player.yml`):
 
 - `tpk` builds the backend and the sample TPK with Samsung's Tizen workload.
 - `kotlin` builds the DotKt project on net10.0 and runs `kotlin/player-smoke` against the fake backend.
+
+## From the scene library
+
+The Kotlin UI runs in `libtvscene.so` (NativeAOT) and cannot call these C# classes. It sends `tvs_player_command` and
+`tvs_video_rect` through the C ABI (`native/include/tvscene.h`) and gets `tvs_player_state` back. In the app,
+`PlayerBridge` (`src/QuayTv/Host/PlayerBridge.cs`) runs the commands on a `PlayerService`:
+
+- One stream at a time. `OPEN` closes the stream before it, and states carry the `request_id` of their `OPEN`.
+- Volume and rate outlive a stream; the rate is applied once the next one is prepared.
+- `TVS_VIDEO_HIDDEN` hides the plane while the sound goes on.
+
+`tests/PlayerBridgeTest` runs it against the fake backend. The Kotlin `TvPlayer` in `kotlin/player` still calls
+`PlayerService` directly, which works only inside one .NET runtime, so on the TV it needs an actual that uses the ABI.
 
 ## Why Tizen.Multimedia.Player and not AVPlay or ESPlayer
 
@@ -139,8 +152,8 @@ Option 2 is independent of the player and also fixes the missing track names.
    give us names? If not, read them from the master playlist (Kotlin).
 10. **Rates.** Does `SetPlaybackRate` accept 0.75/1.25/1.5/2 on HLS with audio (no pitch
     correction on some TVs)?
-11. **.NET 8 at runtime.** DotKt targets net10.0 today, so the Kotlin assembly cannot run in the TPK
-    until the `dotkt-net8` workstream lands. The C# half already runs on the TV's .NET 8.
+11. **The Kotlin half.** DotKt targets net10.0 and the TV has .NET 6, so the Kotlin assembly gets there only through
+    NativeAOT and the C ABI (see above).
 
 ## DotKt notes
 

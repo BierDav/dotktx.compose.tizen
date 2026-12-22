@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- TizenFX backend: Tizen.Multimedia.Player rendering to the TV's video plane. Built with Samsung's
-       Tizen .NET workload (net8.0-tizen = TizenFX 12 on Tizen 9 TVs). -->
+       Tizen .NET workload (net6.0-tizen9.0: .NET 6 and TizenFX 12, as on Tizen 9 TVs). -->
   <PropertyGroup>
-    <TargetFramework>net8.0-tizen</TargetFramework>
+    <TargetFramework>net6.0-tizen9.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>

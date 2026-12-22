@@ -17,6 +17,7 @@ remote and the video player, and drives that library through a C ABI: [`native/i
 | `src/QuayTv/` | the TV app (TPK, `net6.0-tizen9.0`, app ID `org.bierdav.quaytv`) |
 | `src/QuayTv/Host/` | the host: NUI window and GL view, remote keys, what a scene asks for (browser, exit, player), native library loading |
 | `src/QuayTv/TestScene/` | a SkiaSharp scene, shown when the TPK has no `libtvscene.so` |
+| `src/DotKtX.Compose.Tizen.Player*/`, `kotlin/player/` | the video player, see [docs/player.md](docs/player.md) |
 | `native/stub/` | a scene in C that implements the ABI, to test the host without Kotlin |
 | `native/armel/` | native libraries bundled into the TPK's `lib/`; soft-float (armel), glibc 2.30 or older |
 | `tests/SceneAbiTest/` | compares both ends of the ABI: C# host against C stub |

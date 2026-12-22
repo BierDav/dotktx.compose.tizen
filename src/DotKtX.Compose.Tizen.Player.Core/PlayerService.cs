@@ -141,6 +141,8 @@ public sealed class PlayerService : IDisposable
     /// <summary>Shows the video over the whole window, letterboxed.</summary>
     public void FillWindow() => (_backend as IVideoPlane)?.FillWindow();
 
+    public void SetVideoVisible(bool visible) => (_backend as IVideoPlane)?.SetVideoVisible(visible);
+
     /// <summary>Clears a failure so the session can open again (Quay's retry).</summary>
     public void ClearError() =>
         Update(s => s.Phase == PlayerPhase.Failed ? s with { Phase = PlayerPhase.Idle, Error = null } : s with { Error = null });
