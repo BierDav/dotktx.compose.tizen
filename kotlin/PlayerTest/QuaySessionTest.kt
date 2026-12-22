@@ -45,6 +45,15 @@ internal class QuaySessionTest(
 
     private fun session(video: String, server: Server) = PlayerSession(request(video), store, server, scope, scope)
 
+    /** For what is no snapshot state, such as the database: [until] would not hear of its changes. */
+    private suspend fun eventually(what: String, player: VideoPlayerState, condition: () -> Boolean) {
+        for (i in 1..100) {
+            if (condition()) break
+            delay(50L)
+        }
+        check(what, condition(), player)
+    }
+
     suspend fun run() {
         resumes()
         triesAgain()
@@ -74,17 +83,17 @@ internal class QuaySessionTest(
         until("Quay: seeks", s.player) { s.status.playing && s.positionMs > 90_000L && s.positionMs < 95_000L }
         s.togglePlay()
         until("Quay: pauses", s.player) { s.status.phase == PlaybackPhase.PAUSED }
-        until("Quay: which saves the position", s.player) { database.saves.lastOrNull()?.let { it.position_seconds > 90.0 && it.duration_seconds == 120.0 && !it.watched } == true }
+        eventually("Quay: which saves the position", s.player) { database.saves.lastOrNull()?.let { it.position_seconds > 90.0 && it.duration_seconds == 120.0 && !it.watched } == true }
         s.markIntroStart()
         s.seekTo(100_000L)
         s.markIntroEnd()
-        until("Quay: marks an intro", s.player) { (server.intro?.endSeconds ?: 0.0) == 100.0 }
+        eventually("Quay: marks an intro", s.player) { (server.intro?.endSeconds ?: 0.0) == 100.0 }
 
         val saves = database.saves.size
         s.play()
         s.seekTo(118_500L)
         until("Quay: plays to the end", s.player) { s.status.phase == PlaybackPhase.ENDED }
-        until("Quay: saved more than once, now as watched", s.player) { database.saves.size > saves && database.saves.last().watched }
+        eventually("Quay: saved more than once, now as watched", s.player) { database.saves.size > saves && database.saves.last().watched }
         s.play()
         until("Quay: starts over", s.player) { s.status.playing && s.positionMs > 100L && s.positionMs < 5_000L }
         s.close()
@@ -125,7 +134,7 @@ internal class QuaySessionTest(
             second.load()
             val start = if (next == "d") 40_000L else 0L
             until("Quay: the next plays from $start", second.player) { second.status.playing && second.positionMs > start && second.positionMs < start + 5_000L }
-            until("Quay: the first counts as watched", second.player) { database.progress["a"]?.watched == true }
+            eventually("Quay: the first counts as watched", second.player) { database.progress["a"]?.watched == true }
             second.close()
         }
     }

@@ -36,7 +36,7 @@ jobs:
         run: dotnet out/bridge/PlayerBridgeTest.dll
       - name: Tizen 9.0's armel .NET
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq qemu-user libarchive-tools >/dev/null
           tools/tizen9-armel/fetch.sh /tmp/tizen9
           TEST_PATIENCE_MS=20000 timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/out/bridge/PlayerBridgeTest.dll"
 
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/cache@v4
         id: streams
         with: { path: samples/PlayerSample/res/streams, key: "player-streams-${{ hashFiles('samples/PlayerSample/streams/make.sh') }}" }
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+      - run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends ffmpeg >/dev/null
       - name: Make the streams
         if: steps.streams.outputs.cache-hit != 'true'
         run: samples/PlayerSample/streams/make.sh "$PWD/samples/PlayerSample/res/streams"
@@ -87,7 +87,7 @@ jobs:
           unzip -l out/PlayerSample.tpk && unzip -l out/PlayerSample.tpk | grep -q res/streams/film/master.m3u8 && unzip -q out/PlayerSample.tpk -d app
       - name: Compile its methods on Tizen 9.0's .NET
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq qemu-user libarchive-tools >/dev/null
           tools/tizen9-armel/fetch.sh /tmp/tizen9
           dotnet build tests/TizenCompileCheck -c Release -v q
           timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/TizenCompileCheck/bin/Release/net6.0/TizenCompileCheck.dll" "$PWD"/app/bin/*.dll
@@ -178,7 +178,7 @@ jobs:
       - name: Tools, sysroot, and NativeAOT's armel libraries from the branch clr/aot
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          (sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools lld llvm clang >/dev/null) 
+          (sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq qemu-user libarchive-tools lld llvm clang >/dev/null) 
           mkdir -p pack sysroot
           gh release download ci-nativeaot-armel -R BierDav/dotktx.compose.tizen -p "nativeaot-linux-armel-$NET.tar.gz" -O - | tar -xz -C pack &
           tools/tizen9-armel/fetch.sh /tmp/tizen9 &
