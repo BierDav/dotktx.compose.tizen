@@ -289,10 +289,13 @@ jobs:
           bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
       - name: Give the second performance build a name of its own
         if: matrix.scene == 'Perf'
-        # So that a TV can have it beside the first one (release ci-clr-perf-scene, DotKt 0.9.41), to compare them.
+        # So that a TV can have it beside the first one (release ci-clr-perf-scene, DotKt 0.9.41), to compare them. The label and
+        # the version tell which build of the patched DotKt it has.
         run: |
-          sed -i 's/org\.bierdav\.perfscene/org.bierdav.perfscene2/; s/>Perf Scene</>Perf Scene 2</' samples/PerfScene/tizen-manifest.xml
-          grep -c 'perfscene2' samples/PerfScene/tizen-manifest.xml | grep -qx 2 && grep -q '>Perf Scene 2<' samples/PerfScene/tizen-manifest.xml
+          build=$(sed -nE 's/.*"DotKt\.Sdk": *".*-bierdav\.([0-9]+)".*/\1/p' kotlin/global.json)
+          m=samples/PerfScene/tizen-manifest.xml
+          sed -i "s/org\.bierdav\.perfscene/org.bierdav.perfscene2/; s/>Perf Scene</>Perf Scene 2, build ${build:?}</; s/version=\"1\.0\.0\"/version=\"1.0.$build\"/" $m
+          grep -c 'perfscene2' $m | grep -qx 2 && grep -q ">Perf Scene 2, build $build<" $m && grep -q "perfscene2\" version=\"1.0.$build\"" $m
       - working-directory: "samples/${{ matrix.scene }}Scene"
         run: dotnet build $APP.csproj -c Release
       - name: Check the TPK
