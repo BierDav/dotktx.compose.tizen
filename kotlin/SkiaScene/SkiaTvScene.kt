@@ -91,11 +91,21 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
     }
 
     override fun key(event: SceneKey): Boolean {
-        if (event.key == KEY_INFO && event.action == 0) logObjects()
+        if (event.key == KEY_INFO && event.action == 0) {
+            if (event.isRepeat) collectGarbage()
+            logObjects()
+        }
         return content.key(event)
     }
 
-    /** Those not closed or collected yet. */
+    /** Frees what nobody closed. On the GL thread, with its context current. */
+    private fun collectGarbage() {
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+        NativeReleaseQueue.drain()
+    }
+
+    /** Those not closed or collected yet. Holding Info collects first, so then the number says what is in use. */
     private fun logObjects() = env.host.log(1, "skia objects: ${NativeReleaseQueue.liveCount} alive")
 
     override fun playerState(state: ScenePlayerState) = content.playerState(state)
@@ -105,10 +115,8 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
         if (!env.gl.hasContext()) context.abandon()
         content.dispose()
         closeSurface()
-        // What nobody closed, while its textures can still be freed.
-        GC.Collect()
-        GC.WaitForPendingFinalizers()
-        NativeReleaseQueue.drain()
+        // While its textures can still be freed.
+        collectGarbage()
         context.close()
         // What is collected later only has memory left to free, so any thread may.
         NativeReleaseQueue.detach()
