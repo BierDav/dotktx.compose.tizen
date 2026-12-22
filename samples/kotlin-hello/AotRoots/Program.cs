@@ -2,15 +2,16 @@ using System.Security;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
-// AotRoots <directory with the Kotlin assemblies> <output rd.xml> [value type]...
+// AotRoots <directory with the Kotlin assemblies> <output rd.xml> [assembly | value type]...
 //
 // DotKt calls some generic helpers (`dotkt$captured$N.Invoke<...>`) only through ldtoken +
 // MethodInfo.MakeGenericMethod, for Kotlin calls on star-projected values such as CoroutineContext.minusKey.
 // The JIT compiles them on demand; NativeAOT has no code for them and throws "is missing native code".
 // This lists the instantiations to compile: one with reference types, which all reference types share, and one per
 // combination with each primitive, because every value type needs code of its own (Array<Int>.sortWith,
-// `val x: Int by map`). An app's own value types (enums, value classes) in those calls must be passed as
-// `Namespace.Type, Assembly`; the exception names what is missing.
+// `val x: Int by map`). An app's own enums and value classes need the same. Pass the name of its assembly for the
+// helpers with one parameter, such as the serializer lookup of `Json.encodeToString(Color.RED)`. For the others pass
+// `Namespace.Type, Assembly` (about 50 KB each); the exception names what is missing.
 //
 // DotKt also looks up members of the collection and iterator interfaces by name at run time (StarProjectionRuntime.kt),
 // for calls on a collection whose element type is unknown, such as MutableIterator.remove in Compose's
@@ -19,8 +20,9 @@ const string Reference = "System.Object, System.Runtime";
 string[] valueTypes =
 [
     .. new[] { "Boolean", "Char", "SByte", "Int16", "Int32", "Int64", "Single", "Double" }.Select(t => $"System.{t}, System.Runtime"),
-    .. args.Skip(2),
+    .. args.Skip(2).Where(a => a.Contains(',')),
 ];
+var appValueTypes = args.Skip(2).Where(a => !a.Contains(',')).SelectMany(ValueTypes).ToList();
 // Only the last parameters vary: the map helpers begin with four that describe the (String) key.
 const int MaxVarying = 5;
 
@@ -64,6 +66,12 @@ void AddInterfaces(string assembly, IEnumerable<string> names, string prefix)
     output.Add("    </Assembly>");
 }
 
+IEnumerable<string> ValueTypes(string assembly)
+{
+    using var module = ModuleDefinition.ReadModule(Path.Combine(args[0], assembly + ".dll"));
+    return module.GetTypes().Where(t => t.IsValueType && !t.HasGenericParameters && !t.Name.Contains('<')).Select(t => $"{t.FullName.Replace('/', '+')}, {assembly}").ToList();
+}
+
 IEnumerable<string[]> Instantiations(MethodDefinition helper)
 {
     var parameters = helper.GenericParameters;
@@ -71,6 +79,8 @@ IEnumerable<string[]> Instantiations(MethodDefinition helper)
     yield return shared;
     // A parameter bounded by a real type (CoroutineContext.Element) is always a reference type.
     var varying = Enumerable.Range(0, parameters.Count).Where(i => shared[i] == Reference).TakeLast(MaxVarying).ToArray();
+    if (parameters.Count == 1 && varying.Length == 1)
+        foreach (var type in appValueTypes) yield return [type];
     foreach (var type in valueTypes)
         for (var mask = 1; mask < 1 << varying.Length; mask++)
         {
