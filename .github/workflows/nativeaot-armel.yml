@@ -404,5 +404,10 @@ jobs:
         run: |
           gh release view ci-clr-aot-probe -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create ci-clr-aot-probe -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
-              --title "AOT Probe" --notes "Rolling build of samples/AotProbe on the branch clr/aot: Kotlin compiled by DotKt and NativeAOT inside a Samsung TV's own .NET. Install it like the TV Probe (docs/tv-probe.md on the branch clr/probe)."
-          gh release upload ci-clr-aot-probe -R "$GITHUB_REPOSITORY" AotProbe.tpk --clobber
+              --title "AOT Probe" --notes "samples/AotProbe on the branch clr/aot: Kotlin compiled by DotKt and NativeAOT inside a Samsung TV's own .NET. Install it like the TV Probe (docs/tv-probe.md on the branch clr/probe)."
+          # Never replaced: people check and install this very file. For a new one, delete it from the release first.
+          if gh release view ci-clr-aot-probe -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx AotProbe.tpk; then
+            echo "The release has an AotProbe.tpk already."
+          else
+            gh release upload ci-clr-aot-probe -R "$GITHUB_REPOSITORY" AotProbe.tpk
+          fi
