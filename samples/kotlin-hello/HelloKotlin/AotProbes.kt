@@ -35,6 +35,8 @@ inline fun <reified T> nameOf(): String = T::class.simpleName ?: "?"
 
 inline fun <reified T> countOf(items: List<Any>): Int = items.count { it is T }
 
+data class Tagged(val tags: Map<String, String>, val cards: Map<String, Card>)
+
 class Lazy1 { val v by lazy { "lazy" } }
 
 /**
@@ -49,6 +51,28 @@ object AotProbes {
             m[2] = 3.5
             val g = (1..10).groupBy { it % 3 }.mapValues { e -> e.value.sum() }
             "$m $g ${hashMapOf(1L to 'c', 2L to 'd').values.sorted()} ${mapOf(Suit.HEARTS to 1)}"
+        },
+        // Compiled by ilc 11.0.0, comparing maps like these crashes the process (dotnet/runtime#136073).
+        "map equality" to {
+            fun <V> compare(a: V, b: V, other: V): String {
+                val makers = listOf<(V) -> Map<String, V>>(
+                    { mapOf("a" to it, "b" to a) }, { mutableMapOf("b" to a, "a" to it) },
+                    { linkedMapOf("a" to it, "b" to a) }, { hashMapOf("a" to it, "b" to a) },
+                )
+                var equal = 0
+                var different = 0
+                for (left in makers) for (right in makers) {
+                    if (left(a) == right(b) && left(a).hashCode() == right(b).hashCode()) equal++
+                    if (left(a) != right(other)) different++
+                }
+                return "$equal/$different"
+            }
+            fun tagged(tag: String) = Tagged(mapOf("k" to tag), hashMapOf("c" to Card(Suit.CLUBS, 1, 0.5)))
+            "${compare("x", "xy".take(1), "z")} ${compare(1, 1, 2)} ${compare(Meters(1f), Meters(1f), Meters(2f))} " +
+                "${compare(Card(Suit.CLUBS, 1, 0.5), Card(Suit.CLUBS, 1, 0.5), Card(Suit.HEARTS, 1, 0.5))} " +
+                "${compare<String?>(null, null, "z")} ${compare(listOf("x"), listOf("x"), listOf("z"))} " +
+                "${tagged("t") == tagged("t")} ${tagged("t") == tagged("u")} ${tagged("t") in hashSetOf(tagged("t"))} " +
+                "${mapOf("a" to 1).entries == hashMapOf("a" to 1).entries} ${emptyMap<String, String>() == hashMapOf<String, String>()}"
         },
         "arrays" to {
             val a = Array(3) { i -> Meters(i.toFloat()) }

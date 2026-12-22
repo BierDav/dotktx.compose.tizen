@@ -212,9 +212,10 @@ internal static class Program
         Console.WriteLine($"     Skia objects: {string.Join(" ", objects)}");
         if (_inProcess)
         {
-            // Nothing waits for a collection here, so this is exact.
-            var growth = (used[^1] - used[rounds / 2]) * 1024 / (frames / 2);
-            Check($"no leak over {frames} drawn frames: the native heap grows by {growth} bytes per frame", growth < 100);
+            // Nothing waits for a collection here, so the object count is exact. The heap is not: the JIT and llvmpipe's threads
+            // hold several MB for a round or two. A leak lifts the lowest rounds as well, so compare those.
+            long before = used.Skip(rounds / 4).Take(rounds / 2 - rounds / 4).Min(), after = used.Skip(rounds / 2).Min();
+            Check($"no leak over {frames} drawn frames: the native heap's low point goes from {before} to {after} KB", after < before + 1024);
             Check("no Skia object leaks", Math.Abs(objects[^1] - objects[rounds / 2]) <= 3);
             Console.WriteLine($"cost: {Host.Logged("compose: ")}; {time / frames:0.00} ms per drawn frame of {_height} lines with GL");
             _scene.Dispose();

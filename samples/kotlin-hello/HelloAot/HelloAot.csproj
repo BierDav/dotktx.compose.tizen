@@ -26,5 +26,6 @@
   <ItemGroup Condition="'$(Kotlin)' == 'false'">
     <Compile Remove="Exports.cs" />
   </ItemGroup>
+  <Import Project="../../../eng/NativeAotVersion.targets" />
   <Import Project="NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
 </Project>

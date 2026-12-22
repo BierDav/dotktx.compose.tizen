@@ -68,6 +68,10 @@ which are open-source Tizen and not Samsung's TV build.
   set `g_libSslUses32BitTime`.
 - .NET 11, not 10: the ilc up to 10.0.16 crashes on DotKtX.Coroutines ("Specified cast is not valid" in
   `IsReflectionBlocked`). It drops the type arguments of a delegate to an overridden generic virtual method. 11.0 has the fix.
+- .NET 11.0.1, not 11.0.0: code from ilc 11.0.0 can crash in default interface methods of generic interfaces
+  (dotnet/runtime#136073). Comparing two DotKt maps does: SIGTRAP in the stub for `KotlinMapStorage`'s `Keys` (macOS arm64). `eng/NativeAotVersion.targets` pins ilc, the framework and the
+  static libraries to one version, whatever SDK is installed, and fails the build if one differs. The probe "map equality"
+  in `AotProbes.kt` compares maps in the library, on x64 and on armel under qemu.
 - `eng/check-armel.sh` checks soft-float, glibc and that nothing calls the kernel's user helpers.
 - An assembly name ignores case: a library `hellokotlin` that references `HelloKotlin.dll` confuses ilc.
 - .NET 11 names the output `lib<name>.so`, .NET 10 `<name>.so`.
@@ -91,7 +95,7 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 - In MSBuild a list on the command line (`-p:X=a%3Bb`) stays one item. Write such lists in the project.
 - A type the JIT refuses to load (a class that lacks an interface's method) gives no warning in ilc. Direct calls work, a call
   through the interface ends the process. So run a failing scenario on ordinary .NET 10 first.
-- The other warnings (equality, enums, value descriptions, map access) have not failed in the 14 probes of
+- The other warnings (equality, enums, value descriptions, map access) have not failed in the probes of
   `AotProbes.kt`, whose results CI compares with the JIT's.
 - An exception inside a composition is hidden if giving up the composition fails as well: the log then shows only the second.
 
