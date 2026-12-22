@@ -1,19 +1,44 @@
 # Notes: Tizen TV host
 
-- TV facts (from Quay's docs/samsung-tv.md): Tizen 9.0, 32-bit ARM (armel), TizenFX 12 / .NET 8; third-party .NET TPKs
-  may ship their own `.so` and P/Invoke them (flutter-tizen, Avalonia.Tizen do).
-- Nothing here has run on a TV yet: the GLView choice, the media-key grab through `ecore_wl2_window_keygrab_set` and
-  the `net8.0-tizen` runtime on the TV are unverified. Verify with `sdb dlog QuayTv:*` after installing.
-- The Compose scene (DotKt) will run its P/Invokes from the GL thread; DotKt targets net10/net11 today, so the scene
-  assembly needs DotKt's .NET 8 support (workstream dotkt-net8) before it can be loaded by this net8.0-tizen app.
-- The tizen workload (Samsung.Tizen.Sdk 10.0.131 on the CI runner, TizenFX API 12 for `net8.0-tizen`) refuses a
-  manifest `api-version` below the TFM's TizenFX API level ("The api-version specified in tizen-manifest file is 9.
-  Current target framework net8.0-tizen is not supported"), so the manifest says `api-version="12"` (TizenFX API 12 =
-  Tizen 9.0). Whether the TV's installer reads that as an API level (fine) or as a platform version (12 > 9.0: refused)
-  is the first thing to check when installing; if refused, try `api-version="9.0"` with the check skipped.
-- CI-verified TPK layout (run 50060736276): `bin/QuayTv.dll`, `bin/SkiaSharp.dll`,
-  `bin/runtimes/tizen-armel/native/libSkiaSharp.so` (+ linux-x86 for the emulator), `shared/res/QuayTv.png`,
-  `tizen-manifest.xml`, and `author-signature.xml`/`signature1.xml` from the SDK's default developer certificate (which
-  Apps2Samsung replaces). `TizenTpkUserIncludeFiles` with `TizenTpkSubDir="lib"` is the Samsung.Tizen.Sdk item for extra
-  files (`TizenLibrary` items also go to `lib/`); CI fails if a fetched `native/armel/*.so` is missing from `lib/`.
-- The TPK is ~6 MB, half of it the x86 libSkiaSharp.so; a TV-only build could drop it with a RuntimeIdentifier.
+Nothing here has run on a TV yet. "Tizen 9.0 under QEMU" means the public Tizen 9.0 armel packages (tools/tizen9-armel),
+which are open-source Tizen and not Samsung's TV build.
+
+## The TV's .NET
+
+- Tizen 9.0 has .NET 6.0.9, glibc 2.30 and TizenFX 12.0.0.18510 (its public armel packages; Samsung's TV specifications
+  table also says net6.0 and TizenFX 12). .NET 8 starts with Tizen 10.0. So everything managed targets `net6.0` or
+  `net6.0-tizen9.0`; an assembly for .NET 8 asks for `System.Runtime` 8.0 and does not load.
+- `net6.0-tizen9.0` compiles against exactly that TizenFX build. An older level is less safe: NUI members changed their
+  signatures between levels, and the app runs on the TV's TizenFX.
+- `api-version` in the manifest is the **platform version** (9.0), not the TizenFX level (12). The workload only demands
+  that it is not below the target framework's platform version. With `net8.0-tizen` it had to be 12, which a 9.0 TV
+  would probably have refused.
+- `type="dotnet"` and `<profile name="tv"/>` are what Samsung's template and the .NET apps have that people run on
+  Tizen 9 TVs.
+
+## Native libraries
+
+- Tizen 9.0's armel packages are soft-float (`/lib/ld-linux.so.3`). Its loader refuses a hard-float library
+  (`internal error`), tried under QEMU. CI rejects hard-float libraries and those that need more than glibc 2.30.
+- `NativeLibrary.Load` tries variations of a name and reports the error of the last one, which hides the reason. To see
+  it, call `dlopen` and `dlerror`, and call `dlerror` once before: .NET binding it afterwards clears the error.
+- libskiko.so (soft-float) draws correctly under QEMU, called from .NET 6: in memory, and through GLES 3.1 on Mesa's
+  software renderer.
+
+## The C ABI (tvscene.h)
+
+- No float is passed by value, so a call is the same for both ARM calling conventions. tests/SceneAbiTest passes on arm64,
+  x86-64 and Tizen 9.0 under QEMU.
+- The numbers of `RemoteKey` are those of `tvs_key`; the test checks both ends of the enum.
+- A NativeAOT scene puts a second .NET runtime into the process. Both install handlers for SIGSEGV and for the signal
+  that suspends threads. The stub cannot show whether they get along; the first NativeAOT scene has to.
+
+## Building
+
+- The `tizen` workload's installer must not run under `sudo`: it leaves a root-owned `/tmp/.dotnet`, and the next `dotnet`
+  command fails on its mutex.
+- TPK layout: `bin/*.dll`, `bin/runtimes/tizen-armel/native/libSkiaSharp.so` (and linux-x86 for the emulator), `lib/*.so`,
+  `shared/res/`, `tizen-manifest.xml`, and signatures from the SDK's default certificate, which the installer replaces.
+  `TizenTpkUserIncludeFiles` with `TizenTpkSubDir="lib"` puts files into `lib/`.
+- Tizen's repository has no `System.Private.CoreLib.dll` for ARM. The QEMU setup uses Microsoft's of the same version,
+  with ReadyToRun off, because the precompiled code in it is hard-float.
