@@ -193,40 +193,27 @@ internal static class Program
         var objects = new List<int>();
         var frames = 0;
         double time = 0;
+        var settled = Math.Max(rounds / 2, 7); // the caches of text and pictures fill for seven rounds
         for (var round = 0; round < rounds; round++)
         {
             clock.Restart();
             var n = Exercise();
             if (round > 0) (frames, time) = (frames + n, time + clock.Elapsed.TotalMilliseconds);
-            if (_inProcess)
-            {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                Frame(); // frees what was collected
-            }
+            if (_inProcess) HoldInfo();
             Info();
             used.Add(NativeHeap() / 1024);
+            // The library otherwise collects when it wants, as on a TV; only the two counts compared below are exact.
+            if (!_inProcess && (round == settled || round == rounds - 1)) HoldInfo();
             objects.Add(Host.Objects());
         }
         Console.WriteLine($"     native KB: {string.Join(" ", used)}");
         Console.WriteLine($"     Skia objects: {string.Join(" ", objects)}");
-        if (_inProcess)
-        {
-            // Nothing waits for a collection here, so the object count is exact. The heap is not: the JIT and llvmpipe's threads
-            // hold several MB for a round or two. A leak lifts the lowest rounds as well, so compare those.
-            long before = used.Skip(rounds / 4).Take(rounds / 2 - rounds / 4).Min(), after = used.Skip(rounds / 2).Min();
-            Check($"no leak over {frames} drawn frames: the native heap's low point goes from {before} to {after} KB", after < before + 1024);
-            Check("no Skia object leaks", Math.Abs(objects[^1] - objects[rounds / 2]) <= 3);
-            Console.WriteLine($"cost: {Host.Logged("compose: ")}; {time / frames:0.00} ms per drawn frame of {_height} lines with GL");
-            _scene.Dispose();
-            return;
-        }
-        // The library's garbage collections come when they want, so rounds differ; the later half must not lie above the one before.
-        long Highest(IEnumerable<long> v) => v.Max();
-        var half = rounds / 2;
-        long early = Highest(used.Skip(rounds / 4).Take(half - rounds / 4)), late = Highest(used.Skip(half));
-        Check($"native memory levels off over {frames} drawn frames: at most {early} KB, later {late} KB", late < early * 1.05 + 1024);
-        Check("so do Skia's objects", objects.Skip(half).Max() < objects.Take(half).Max() * 1.2 + 20);
+        var grown = objects[^1] - objects[settled];
+        Check($"no Skia object leaks: {objects[settled]} in use after round {settled}, {objects[^1]} after {rounds - 1}", grown < rounds - 1 - settled);
+        // Single rounds differ by several MB: garbage not collected yet, or in process the JIT and llvmpipe's threads. A leak
+        // lifts the lowest rounds as well.
+        long before = used.Skip(rounds / 4).Take(rounds / 2 - rounds / 4).Min(), after = used.Skip(rounds / 2).Min();
+        Check($"native memory levels off over {frames} drawn frames: at least {before} KB, later {after} KB", after < before + (_inProcess ? 1024 : 3072));
         Console.WriteLine($"cost: {Host.Logged("compose: ")}; {time / frames:0.00} ms per drawn frame of {_height} lines with GL");
 
         _scene.Dispose();
@@ -350,6 +337,9 @@ internal static class Program
     }
 
     private static void Info() => Send(RemoteKey.Info, RemoteKeyAction.Down);
+
+    /// <summary>The scene collects garbage and then logs its Skia objects.</summary>
+    private static void HoldInfo() => Send(RemoteKey.Info, RemoteKeyAction.Down, true);
 
     // ---- what DemoScreen.kt draws ----
 

@@ -124,7 +124,8 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
   `NativeReleaseQueue` for the thread with the GL context: `SkiaTvScene` attaches, drains before each frame, and detaches.
 - After foreign GL calls Skia needs `resetGLAll()`, in practice before each frame. If the GL context is gone at dispose,
   `abandon()` must come before anything is closed.
-- The Info key logs how many of Skia's objects are alive (`NativeReleaseQueue.liveCount`). The native heap alone is too coarse
+- The Info key logs how many of Skia's objects are alive (`NativeReleaseQueue.liveCount`). Unused ones count until the next
+  garbage collection, so the number swings; holding Info collects first. The native heap alone is too coarse
   to show a few leaked objects.
 - Do not measure the native heap on llvmpipe without a swap or `glFinish` per frame. It queues frames and keeps hundreds of MB
   for them, which looks like a leak in Skia.

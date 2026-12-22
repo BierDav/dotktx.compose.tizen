@@ -83,7 +83,7 @@ class ComposeContent(private val env: SceneEnvironment, content: @Composable () 
     }
 
     override fun key(event: SceneKey): Boolean {
-        if (event.key == KEY_INFO && event.action == 0) env.host.log(1, count.report())
+        if (event.key == KEY_INFO && event.action == 0 && !event.isRepeat) env.host.log(1, count.report())
         val key = composeKey(event.key) ?: return false
         val down = event.action == 0
         val used = host.sendKey(key.keyCode, down)
