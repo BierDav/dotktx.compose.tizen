@@ -219,7 +219,8 @@ internal static class Program
         Exercise();
         _scene.Dispose();
         var left = Host.Objects();
-        Console.WriteLine($"     {left} Skia objects wait for a collection; GL: {HeadlessGl.Objects()}");
+        _gl.Disturb((int)_surface.Framebuffer); // GL only deletes a program when it is no longer the current one
+        Console.WriteLine($"     {left} Skia objects stay behind in caches; GL: {HeadlessGl.Objects()}");
         Check("disposing leaves no texture, buffer or program", Regex.IsMatch(HeadlessGl.Objects(), "textures 0, buffers 0, .*programs 0"));
         Check("no GL error after dispose", HeadlessGl.Error() == 0);
         _gl.Destroy();
@@ -245,7 +246,7 @@ internal static class Program
             thread.Join();
             _gl.Destroy();
         }
-        Check($"several scenes leave no more objects behind than one: {left}, then {Host.Objects()}", Host.Objects() < left + 100);
+        Check($"several scenes leave no more objects behind than one: {left}, then {Host.Objects()}", Host.Objects() <= left + 10);
     }
 
     /// <summary>A bit of everything; the focus starts and ends on the first box. Returns the frames drawn.</summary>
