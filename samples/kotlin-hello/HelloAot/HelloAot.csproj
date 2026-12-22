@@ -2,7 +2,7 @@
   <!-- HelloKotlin as a native shared library with a C ABI (Exports.cs), so that a process on another .NET
        version, or no .NET at all, can P/Invoke it. For a TV add -p:Armel=true (see NativeAotArmel.targets). -->
   <PropertyGroup>
-    <!-- net11.0 by default: the ilc of .NET 10 crashes on the coroutines library (docs/nativeaot-armel.md). -->
+    <!-- net11.0 by default: the ilc of .NET 10 crashes on the coroutines library (docs/clr-notes.md). -->
     <TargetFramework>$(AotFramework)</TargetFramework>
     <TargetFramework Condition="'$(TargetFramework)' == ''">net11.0</TargetFramework>
     <!-- Not "hellokotlin": assembly names ignore case and ilc would mix it up with HelloKotlin.dll. -->
@@ -14,7 +14,7 @@
     <PublishAot>true</PublishAot>
     <NativeLib>Shared</NativeLib>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <!-- One warning per call site instead of one per assembly: docs/nativeaot-armel.md lists them. -->
+    <!-- One warning per call site instead of one per assembly: docs/clr-notes.md lists them. -->
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <IlcGenerateStackTraceData>true</IlcGenerateStackTraceData>
   </PropertyGroup>
