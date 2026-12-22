@@ -1,0 +1,16 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- A Compose UI on the TV: ComposeContent runs a ComposeScene inside ../SkiaScene's SkiaTvScene. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ComposeScene</AssemblyName>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <DotKtKotcOptions>-opt-in=androidx.compose.ui.InternalComposeUiApi -opt-in=androidx.compose.ui.ExperimentalComposeUiApi</DotKtKotcOptions>
+    <!-- From BierDav/dotktx.compose, release ci-clr-compose-ui, put into ../packages (see NuGet.config). -->
+    <ComposeVersion Condition="'$(ComposeVersion)' == ''">0.2.0-bierdav.81</ComposeVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SceneApi/SceneApi.ktproj;../SkiaScene/SkiaScene.ktproj" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Ui;DotKtX.AndroidX.Compose.Foundation.Layout;DotKtX.AndroidX.Compose.Animation.Core" Version="[$(ComposeVersion)]" />
+    <PackageReference Include="DotKtX.AndroidX.NavigationEvent.Compose" Version="[1.1.1-dotkt.$(ComposeVersion)]" />
+  </ItemGroup>
+</Project>
