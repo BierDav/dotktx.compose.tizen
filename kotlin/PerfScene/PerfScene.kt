@@ -56,7 +56,7 @@ private class PerfScene(private val env: SceneEnvironment, private val model: Ho
     private var phase = Phase.WAITING
     private var phaseStart = 0L
     private var steps = 0
-    private var loadedBefore = 0
+    private var decodedBefore = 0
     private var lastStart = 0L
     private var keyNanos = 0L
     private var keyBytes = 0L
@@ -142,7 +142,7 @@ private class PerfScene(private val env: SceneEnvironment, private val model: Ho
         phase = Phase.RUNNING
         phaseStart = timeNanos
         steps = 0
-        loadedBefore = model.loaded
+        decodedBefore = model.decoded
         highestKb = residentKb()
         sidewaysResult = null
         lastStart = 0L // the collection is no dropped frame
@@ -171,16 +171,15 @@ private class PerfScene(private val env: SceneEnvironment, private val model: Ho
         val along = vertical.result()
         val kb = residentKb()
         if (kb > highestKb) highestKb = kb
-        val images = model.loaded - loadedBefore
+        val images = model.decoded - decodedBefore
         val before = env.dataDir?.let { Path.Combine(it, "perf-last.txt") }?.let { if (File.Exists(it)) File.ReadAllText(it) else null }
         val hertz = (SECOND + period / 2L) / period
         val now = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")
-        env.host.log(
-            1,
-            "perf-json: {\"time\":\"$now\",\"build\":\"$build\",\"hertz\":$hertz,\"whole\":${all.json()},\"sideways\":${across.json()}," +
-                "\"vertical\":${along.json()},\"residentKb\":$kb,\"highestKb\":$highestKb,\"images\":$images,\"keys\":$steps," +
-                "\"endRow\":${model.focusedRow},\"endColumn\":${model.focusedColumn}}".also { save(now, it, all) },
-        )
+        val json = "{\"time\":\"$now\",\"build\":\"$build\",\"hertz\":$hertz,\"whole\":${all.json()},\"sideways\":${across.json()}," +
+            "\"vertical\":${along.json()},\"residentKb\":$kb,\"highestKb\":$highestKb,\"images\":$images,\"keys\":$steps," +
+            "\"endRow\":${model.focusedRow},\"endColumn\":${model.focusedColumn}}"
+        env.host.log(1, "perf-json: $json")
+        save(now, json, all)
         say(
             "Test finished, build $build\n" +
                 "Frame time: median ${ms(all.median)} ms, 95 % below ${ms(all.p95)} ms, worst ${ms(all.worst)} ms\n" +
