@@ -1,0 +1,40 @@
+<Project>
+  <!--
+    Compiles the commonMain of a Kotlin library straight from the -sources.jar its authors publish to Maven Central,
+    unchanged. A project lists the jar as a MavenSources item (Include = artifact, Version, Sha256) and adds its CLR
+    actuals as ordinary .kt files. MavenSourcesOnly or MavenSourcesExclude pick files, relative to MavenSourcesRoot.
+  -->
+  <PropertyGroup>
+    <MavenSourcesDir>$(MSBuildThisFileDirectory)../artifacts/maven-sources/</MavenSourcesDir>
+    <MavenBase>https://repo1.maven.org/maven2/dev/nucleusframework/</MavenBase>
+    <MavenSourcesRoot>src/commonMain/dev/nucleusframework/mediaplayer/</MavenSourcesRoot>
+  </PropertyGroup>
+
+  <!-- Batched per jar. The stamp is written last, so a jar that fails its checksum is never compiled. -->
+  <Target Name="FetchMavenSources" Inputs="$(MSBuildProjectFullPath)"
+          Outputs="$(MavenSourcesDir)%(MavenSources.Identity)-%(MavenSources.Version)/.verified">
+    <PropertyGroup>
+      <_JarDir>$(MavenSourcesDir)%(MavenSources.Identity)-%(MavenSources.Version)/</_JarDir>
+      <_JarName>%(MavenSources.Identity)-%(MavenSources.Version)-sources.jar</_JarName>
+      <_Jar>$(MavenSourcesDir)jars/$(_JarName)</_Jar>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_JarDir)" />
+    <DownloadFile Condition="!Exists('$(_Jar)')" SourceUrl="$(MavenBase)%(MavenSources.Identity)/%(MavenSources.Version)/$(_JarName)"
+                  DestinationFolder="$(MavenSourcesDir)jars/" Retries="4" RetryDelayMilliseconds="10000" />
+    <VerifyFileHash File="$(_Jar)" Algorithm="SHA256" Hash="%(MavenSources.Sha256)" />
+    <Unzip SourceFiles="$(_Jar)" DestinationFolder="$(_JarDir)src/" />
+    <Touch Files="$(_JarDir).verified" AlwaysCreate="true" />
+  </Target>
+
+  <!-- The files exist only after the download, so they join the compilation here rather than in a static glob. -->
+  <Target Name="AddMavenSources" DependsOnTargets="FetchMavenSources" BeforeTargets="DotKtComputeCompileOptions">
+    <PropertyGroup><_MavenRoot>@(MavenSources->'$(MavenSourcesDir)%(Identity)-%(Version)/$(MavenSourcesRoot)')</_MavenRoot></PropertyGroup>
+    <ItemGroup>
+      <_MavenKt Condition="'@(MavenSourcesOnly)' == ''" Include="$(_MavenRoot)**/*.kt" />
+      <_MavenKt Condition="'@(MavenSourcesOnly)' != ''" Include="@(MavenSourcesOnly->'$(_MavenRoot)%(Identity)')" />
+      <_MavenKt Remove="@(MavenSourcesExclude->'$(_MavenRoot)%(Identity)')" />
+      <DotKtCommon Include="@(_MavenKt)" />
+      <KotlinCompile Include="@(_MavenKt)" />
+    </ItemGroup>
+  </Target>
+</Project>

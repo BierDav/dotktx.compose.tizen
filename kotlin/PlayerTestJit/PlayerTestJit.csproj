@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- ../PlayerTest on ordinary .NET 10, without the C ABI in between. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../tests/PlayerSceneTest/Loop.cs;../../src/QuayTv/Host/PlayerBridge.cs" />
+    <ProjectReference Include="../../src/TvScene/TvScene.csproj" />
+    <ProjectReference Include="../../src/DotKtX.Compose.Tizen.Player.Core/DotKtX.Compose.Tizen.Player.Core.csproj" />
+    <Reference Include="$(KotlinDir)/*.dll" Private="true" />
+  </ItemGroup>
+</Project>

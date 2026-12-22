@@ -1,16 +1,11 @@
-<Project Sdk="DotKt.Sdk.Mpp">
-  <!-- Quay's player API on Tizen: common/ declares what Quay's PlayerSession reads (the Nucleus
-       VideoPlayerState surface it uses), clr/ implements it by calling the C# PlayerService directly. -->
+<Project Sdk="DotKt.Sdk">
+  <!-- The TV's player for a Kotlin scene, through the C ABI (../SceneApi). ../nucleus puts Nucleus's API on top. -->
   <PropertyGroup>
     <AssemblyName>DotKtX.Compose.Tizen.Player.Kt</AssemblyName>
-    <DotKtKotcOptions>-Xexpect-actual-classes</DotKtKotcOptions>
+    <PackageId>DotKtX.Compose.Tizen.Player.Kt</PackageId>
+    <Description>The video player of a Tizen TV for a Kotlin scene.</Description>
   </PropertyGroup>
   <ItemGroup>
-    <DotKtCommon Include="common/**/*.kt" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="../../src/DotKtX.Compose.Tizen.Player.Core/DotKtX.Compose.Tizen.Player.Core.csproj" />
-    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
-    <PackageReference Include="DotKtX.AtomicFU" Version="$(DotKtXAtomicFUVersion)" />
+    <ProjectReference Include="../SceneApi/SceneApi.ktproj" />
   </ItemGroup>
 </Project>

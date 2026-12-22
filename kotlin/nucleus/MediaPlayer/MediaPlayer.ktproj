@@ -1,0 +1,24 @@
+<Project Sdk="DotKt.Sdk.Mpp">
+  <!-- Nucleus's media-player for the CLR: VideoPlayerState and what it needs from upstream's commonMain, unchanged. The parts
+       that draw are left out: on the TV the video has its own plane, and Quay draws the subtitles. So this needs ui-text (for
+       subtitleTextStyle) but not Compose UI itself. -->
+  <PropertyGroup>
+    <AssemblyName>DotKtX.Nucleus.MediaPlayer</AssemblyName>
+    <PackageId>DotKtX.Nucleus.MediaPlayer</PackageId>
+    <Description>VideoPlayerState of Nucleus's media-player 3.0.6 (MIT, dev.nucleusframework) for Kotlin on .NET, on a Tizen TV's own player.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Copyright>Nucleus: its authors, https://github.com/NucleusFramework/Nucleus</Copyright>
+    <DotKtKotcOptions>-Xexpect-actual-classes -opt-in=dev.nucleusframework.mediaplayer.InternalMediaPlayerApi</DotKtKotcOptions>
+  </PropertyGroup>
+  <ItemGroup>
+    <MavenSources Include="nucleus.media-player" Version="3.0.6" Sha256="743C36A6B778F17E38891A6A28DA768E7B767D4B4FED0DFAEECA4A3837AE51E2" />
+    <MavenSourcesOnly Include="DefaultVideoPlayerState.kt;SubtitleTrack.kt;VideoPlayerState.kt;util/Constants.kt;util/PipResult.kt" />
+  </ItemGroup>
+  <Import Project="../MavenSources.targets" />
+  <ItemGroup>
+    <ProjectReference Include="../MediaEngine/MediaEngine.ktproj" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Ui.Text" Version="$(DotKtXComposeUiVersion)" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.AtomicFU" Version="$(DotKtXAtomicFUVersion)" />
+  </ItemGroup>
+</Project>
