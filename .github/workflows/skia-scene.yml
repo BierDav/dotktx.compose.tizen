@@ -115,8 +115,8 @@ jobs:
       - uses: actions/cache@v4
         id: cache
         with:
-          path: rootfs-*.tar.gz
-          key: tizen9-rootfs-${{ hashFiles('eng/tizen-rootfs.py') }}-3
+          path: rootfs-build.tar.gz
+          key: tizen9-rootfs-build-${{ hashFiles('eng/tizen-rootfs.py') }}
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -125,10 +125,7 @@ jobs:
           python3 eng/tizen-rootfs.py 9.0 build gcc gcc-devel-static glibc glibc-devel libicu-devel libatomic linux-glibc-devel \
             libgcc libstdc++-devel libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 \
             libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release
-          python3 eng/tizen-rootfs.py 9.0 run glibc libgcc libstdc++ coreclr corefx-managed corefx-native libicu libopenssl11 tizen-release &
-          wait %1; wait %2
-          cat run/etc/tizen-release; ls build/usr/lib/gcc/*/*
-          for d in build run; do tar -czf rootfs-$d.tar.gz -C $d .; done
+          tar -czf rootfs-build.tar.gz -C build .
       - uses: actions/upload-artifact@v4
         with: { name: rootfs, path: rootfs-*.tar.gz, compression-level: 0 }
 
@@ -179,3 +176,51 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pictures-armel, path: pictures }
+
+  # samples/SkiaScene: the scene on a real TV.
+  tpk:
+    needs: armel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/download-artifact@v4
+        with: { name: armel, path: samples/SkiaScene/native }
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - name: Install the Tizen workload
+        working-directory: samples/SkiaScene
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
+          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
+          sudo chown -R "$USER" "$DOTNET_ROOT"
+          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+      - working-directory: samples/SkiaScene
+        run: dotnet build SkiaScene.csproj -c Release
+      - name: Check the TPK
+        run: |
+          cp samples/SkiaScene/bin/Release/net6.0-tizen9.0/*.tpk SkiaScene.tpk
+          unzip -l SkiaScene.tpk; unzip -p SkiaScene.tpk tizen-manifest.xml
+          for f in bin/SkiaScene.dll bin/DotKtX.Compose.Tizen.Scene.dll lib/libtvscene.so lib/libskiko.so shared/res/SkiaScene.png tizen-manifest.xml; do
+            unzip -l SkiaScene.tpk | grep -q " $f$" || { echo "::error::$f is missing"; exit 1; }
+          done
+          [ "$(unzip -l SkiaScene.tpk | grep -c '\.dll$')" = 2 ] || { echo "::error::another assembly got in"; exit 1; }
+      - name: Compile its methods on Tizen 9.0's .NET
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          dotnet build tests/TizenCompileCheck -c Release -v q
+          unzip -q SkiaScene.tpk -d app
+          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/TizenCompileCheck/bin/Release/net6.0/TizenCompileCheck.dll" \
+            "$PWD/app/bin/SkiaScene.dll" "$PWD/app/bin/DotKtX.Compose.Tizen.Scene.dll"
+      - name: Sign it like the installer
+        env: { VERSION: 3.3.1 }
+        run: |
+          curl -sSfL "https://github.com/Apps2Samsung/Apps2Samsung/releases/download/v$VERSION/Apps2Samsung.Cli-v$VERSION-linux-x64.tar.gz" | tar xz
+          cli=$(find . -name apps2samsung-cli -type f | head -1)
+          "$cli" sign SkiaScene.tpk -o signed.tpk --tizen-cert public --yes
+          for s in author-signature.xml signature1.xml; do unzip -p signed.tpk $s | grep -q libskiko.so; done
+      - uses: actions/upload-artifact@v4
+        with: { name: SkiaScene.tpk, path: SkiaScene.tpk }
