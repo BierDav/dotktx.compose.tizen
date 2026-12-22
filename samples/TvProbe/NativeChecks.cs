@@ -23,6 +23,7 @@ internal static unsafe class NativeChecks
         yield return () => r.RunRisky("Callbacks from native", Callbacks);
         yield return () => r.RunRisky("Hard-float .so", () => HardFloat(Path.Combine(libDir, "libtvprobe_hf.so")));
         yield return () => r.RunRisky("Executable memory", ExecutableMemory);
+        yield return () => r.RunRisky("Skia (libskiko.so)", () => Skia.InMemory(Path.Combine(libDir, "libskiko.so")));
     }
 
     public static IEnumerable<Action> Details(Report r, string libDir)
@@ -119,7 +120,7 @@ internal static unsafe class NativeChecks
     [DllImport("libdl.so.2")] private static extern IntPtr dlerror();
 
     // Not NativeLibrary.Load: it tries variations of the name and reports the error of the last one.
-    private static IntPtr Open(string path)
+    internal static IntPtr Open(string path)
     {
         const int now = 2;
         dlerror(); // binds the function now: .NET doing that after dlopen would clear the error

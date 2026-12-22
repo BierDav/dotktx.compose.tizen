@@ -29,6 +29,9 @@ internal static unsafe class SystemChecks
     /// <summary>Details for the second page.</summary>
     public static IEnumerable<Action> Details(Report r)
     {
+        // Fixed code addresses (0xffff0fc0 and so on) that older ARM code uses for atomics and thread-local storage.
+        yield return () => r.Run("Kernel helper page", () => File.ReadLines("/proc/self/maps").FirstOrDefault(l => l.EndsWith("[vectors]")) is { } l
+            ? "yes, " + l : "no [vectors] in /proc/self/maps");
         yield return () => r.Run("TizenFX", TizenFxVersion);
         yield return () => r.Run(".NET files", () => Path.GetDirectoryName(typeof(object).Assembly.Location) ?? "?");
         yield return () => r.Run(".NET memory limit", () =>

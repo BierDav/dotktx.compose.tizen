@@ -11,7 +11,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         // CI runs the checks that need no screen this way, on a PC and on Tizen 9's own .NET under QEMU.
-        if (args.Length > 0 && args[0] == "--console") return Console(args.Length > 1 ? args[1] : AppContext.BaseDirectory);
+        if (args.Length > 0 && args[0] == "--console") return Console(args.Length > 1 ? args[1] : AppContext.BaseDirectory, args.Contains("--gl"));
         StartApp(args);
         return 0;
     }
@@ -20,10 +20,11 @@ internal static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StartApp(string[] args) => new ProbeApp().Run(args);
 
-    private static int Console(string libDir)
+    private static int Console(string libDir, bool gl)
     {
         var report = new Report(Path.GetTempPath()) { Log = l => System.Console.WriteLine($"[{l.Verdict}] {l.Name}: {l.Value}") };
         foreach (var check in SystemChecks.All(report).Concat(NativeChecks.All(report, libDir)).Concat(SystemChecks.Details(report)).Concat(NativeChecks.Details(report, libDir))) check();
+        if (gl) HeadlessGl.Run(report);
         System.Console.WriteLine($"{report.Lines.Count} results");
         return CompileEverything();
     }

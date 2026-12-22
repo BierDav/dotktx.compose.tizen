@@ -35,6 +35,14 @@ jobs:
           newest=$(readelf -V native/out/libtvprobe.so | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
           echo "newest glibc symbol version: $newest"
           [ "$(printf '%s\nGLIBC_2.30\n' "$newest" | sort -V | tail -1)" = GLIBC_2.30 ]
+      # The Skia build the Kotlin UI will use.
+      - name: Fetch libskiko.so
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download ci-clr-native-arm32 -R BierDav/skiko -p libskiko-linux-armel.so -O native/out/libskiko.so --clobber
+          readelf -h native/out/libskiko.so | grep -q 'soft-float ABI'
+          sha256sum native/out/libskiko.so
       - name: Install the Tizen workload
         run: |
           curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
@@ -50,7 +58,7 @@ jobs:
           cp bin/Release/net6.0-tizen9.0/*.tpk out/TvProbe.tpk
           unzip -l out/TvProbe.tpk
           unzip -p out/TvProbe.tpk tizen-manifest.xml
-          for f in bin/TvProbe.dll lib/libtvprobe.so lib/libtvprobe_hf.so shared/res/TvProbe.png tizen-manifest.xml; do
+          for f in bin/TvProbe.dll lib/libtvprobe.so lib/libtvprobe_hf.so lib/libskiko.so shared/res/TvProbe.png tizen-manifest.xml; do
             unzip -l out/TvProbe.tpk | grep -q " $f$" || { echo "::error::$f is missing"; exit 1; }
           done
           [ "$(unzip -l out/TvProbe.tpk | grep -c '\.dll$')" = 1 ] || { echo "::error::the probe must ship no other assembly"; exit 1; }
@@ -59,8 +67,8 @@ jobs:
           name: TvProbe.tpk
           path: samples/TvProbe/out/TvProbe.tpk
 
-  # The checks that need no screen, on Tizen 9.0's own armel .NET 6.0.9 and glibc 2.30; and every method of the app
-  # compiled there against the TV profile's TizenFX 12.
+  # The checks that need no screen, on Tizen 9.0's own armel .NET 6.0.9 and glibc 2.30, with Mesa's software renderer
+  # for the GPU; and every method of the app compiled there against the TV profile's TizenFX 12.
   tizen9-qemu:
     needs: build
     runs-on: ubuntu-24.04
@@ -80,12 +88,15 @@ jobs:
           tools/tizen9-armel/fetch.sh /tmp/tizen9
           mkdir /tmp/app && unzip -q TvProbe.tpk -d /tmp/app
           set -o pipefail
-          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 /tmp/app/bin/TvProbe.dll --console /tmp/app/lib | tee /tmp/report.txt
+          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 /tmp/app/bin/TvProbe.dll --console /tmp/app/lib --gl | tee /tmp/report.txt
           grep -q '\.NET: 6\.0\.9' /tmp/report.txt
           grep -q 'glibc: 2\.30' /tmp/report.txt
           grep -q '\[Good\] Float arguments: correct' /tmp/report.txt
           grep -q '\[Good\] Callbacks from native: ' /tmp/report.txt
           grep -q '\[Good\] Executable memory: ' /tmp/report.txt
+          grep -q '\[Good\] Skia (libskiko.so): ' /tmp/report.txt
+          grep -q '\[Good\] OpenGL ES: ' /tmp/report.txt
+          grep -q '\[Good\] Skia on the GPU: ' /tmp/report.txt
           grep -q ' 0 do not$' /tmp/report.txt
 
   # Whether Apps2Samsung (the version nixpkgs has) takes a .tpk, with its Tizen certificate, which needs no account.
