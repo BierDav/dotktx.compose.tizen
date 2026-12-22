@@ -125,7 +125,7 @@ jobs:
           dotnet build tests/PlayerSceneTest -c Release -o out/player-scene-test
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: kotlin, path: "out/playertest\nout/playertest-roots.rd.xml\nout/player-scene-test" }
+        with: { name: kotlin, overwrite: true, path: "out/playertest\nout/playertest-roots.rd.xml\nout/player-scene-test" } # overwrite: a rerun must not get the first attempt's
       - name: Pack
         run: |
           version=0.3.1-bierdav.${{ github.run_number }}

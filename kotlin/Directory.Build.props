@@ -4,15 +4,19 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
-    <!-- DotKt has no stable binary interface: these are the builds made with the SDK in global.json, a patched 0.9.41.
-         eng/fetch-packages.sh gets all of them. -->
-    <DotKtXAtomicFUVersion>[0.9.22-bierdav.5]</DotKtXAtomicFUVersion>
-    <DotKtXCoroutinesVersion>[0.9.20-bierdav.5]</DotKtXCoroutinesVersion>
+    <!-- DotKt has no stable binary interface, so everything has to be built with the SDK in global.json, a patched 0.9.41. Its
+         number there is the only one to change for the SDK and its libraries; Compose and coil follow with their own builds.
+         eng/fetch-packages.sh gets all of them. (Some native builds remove global.json; they compile no Kotlin.) -->
+    <_GlobalJson>$(MSBuildThisFileDirectory)global.json</_GlobalJson>
+    <DotKtVersion Condition="Exists('$(_GlobalJson)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_GlobalJson)')), '(?&lt;="DotKt\.Sdk": *")[^"]+'))</DotKtVersion>
+    <DotKtBuild>$([System.Text.RegularExpressions.Regex]::Match('$(DotKtVersion)', '-bierdav\..*'))</DotKtBuild>
+    <DotKtXAtomicFUVersion>[0.9.22$(DotKtBuild)]</DotKtXAtomicFUVersion>
+    <DotKtXCoroutinesVersion>[0.9.20$(DotKtBuild)]</DotKtXCoroutinesVersion>
     <ComposeVersion Condition="'$(ComposeVersion)' == ''">0.2.0-bierdav.91</ComposeVersion>
     <CoilVersion Condition="'$(CoilVersion)' == ''">0.1.0-bierdav.23</CoilVersion>
     <!-- Minimums, so an app can bring newer ones. Compose UI's text is in packages only. -->
     <DotKtXComposeUiVersion>$(ComposeVersion)</DotKtXComposeUiVersion>
     <!-- Without Compose UI, for DemoScene. -->
-    <DotKtXComposeRuntimeVersion>0.1.7-bierdav.5</DotKtXComposeRuntimeVersion>
+    <DotKtXComposeRuntimeVersion>0.1.7$(DotKtBuild)</DotKtXComposeRuntimeVersion>
   </PropertyGroup>
 </Project>
