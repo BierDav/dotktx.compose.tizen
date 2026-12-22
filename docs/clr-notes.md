@@ -209,6 +209,18 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
   memory per frame stayed within 4 KB.
 - `libtvscene.so` is 19.7 MB on armel, with foundation, coil and 4 MB of posters.
 
+- The same with patched DotKt 0.9.42-bierdav.5, Compose build 91 and coil .23 (release `ci-clr-perf-scene-2`, an app of its own
+  so that a TV can have both). Compose build 89 with DotKt 0.9.41 still allocated about 1,530 KB, so the gain is DotKt's:
+
+| | x64 | armel in QEMU |
+|---|---|---|
+| managed memory per drawn frame | 337 KB | 487 KB |
+| garbage collections in the run, and pauses | 39/10/8, 0.17 s | 121/26/4, 0.8 s |
+
+- What is left of it on x64: DotKt 197 KB, Compose 88, coil and okio 21, coroutines 15, skiko's bindings 14. The two largest parts
+  of DotKt's are finding a mutable iterator's methods by reflection (`erasedMutableIteratorMethod`, 65 KB, mostly for
+  `kotlinFunctionObject`) and `CoroutineContext.plus`, which still calls `minusKey` by reflection (42 KB, one per coroutine).
+
 ### What allocates the 1,530 KB per frame
 
 CI's job `allocations` samples the scroll test in the NativeAOT library itself: `tools/allocations/hook.c` sits between the
