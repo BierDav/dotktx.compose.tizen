@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.compose.AsyncImage
+import coil3.decode.DataSource
 import coil3.request.ImageRequest
 
 const val ROWS = 8
@@ -51,7 +52,9 @@ class HomeModel(val font: FontFamily, val loader: ImageLoader, private val poste
     var generation by mutableStateOf(0)
     var focusedRow = -1
     var focusedColumn = -1
-    var loaded = 0
+
+    /** Not counting those that were still in the cache. */
+    var decoded = 0
     var onActivate: () -> Unit = {}
 
     /** Every poster has a cache key of its own, so each is decoded, although there are fewer files. */
@@ -119,7 +122,7 @@ private fun Poster(model: HomeModel, row: Int, column: Int, label: TextStyle) {
                 imageLoader = model.loader,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                onSuccess = { model.loaded++ },
+                onSuccess = { if (it.result.dataSource != DataSource.MEMORY_CACHE) model.decoded++ },
                 onError = { model.failed(it.result.throwable) },
             )
         }

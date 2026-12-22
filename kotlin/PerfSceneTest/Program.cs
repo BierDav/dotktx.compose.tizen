@@ -111,14 +111,14 @@ internal static class Program
         int drawn = whole.GetProperty("drawn").GetInt32(), idle = whole.GetProperty("idle").GetInt32();
         var frames = 30_000_000_000 / _step;
         Check($"it covers 30 seconds: {drawn} frames drawn and {idle} not, of {frames}", Math.Abs(drawn + idle - frames) <= 2);
-        Check("nearly all are drawn", drawn > frames * 0.9);
+        Check("most are drawn; the others come when an animation ends before the next key", drawn > frames * 0.8);
         var parts = new[] { "sideways", "vertical" }.Sum(p => result.GetProperty(p).GetProperty("drawn").GetInt32());
         Check("the two parts are the whole", parts == drawn);
         double Ms(string name) => whole.GetProperty(name).GetDouble();
         Check("the times are in order", Ms("medianMs") > 0 && Ms("medianMs") <= Ms("p95Ms") && Ms("p95Ms") <= Ms("p99Ms") && Ms("p99Ms") <= Ms("worstMs"));
-        Check($"all {Int("keys")} keys were pressed", Int("keys") == 166);
-        // The last 35 go up and down in turn, seven each, starting in the last row.
-        Check($"the focus ends in row {Int("endRow")}, poster {Int("endColumn")}", Int("endRow") == 0 && Int("endColumn") >= 13);
+        Check($"all {Int("keys")} keys were pressed", Int("keys") == 162);
+        // The last 38 go up and down in turn, seven each, starting at the end of the last row.
+        Check($"the focus ends in row {Int("endRow")}, poster {Int("endColumn")}", Int("endRow") == 3 && Int("endColumn") == 19);
         Check($"{Int("images")} posters were decoded", Int("images") > 120);
         Check("memory is measured", Int("residentKb") > 20_000 && whole.GetProperty("bytesPerFrame").GetInt64() > 0);
         Check("perf.jsonl has every run", File.ReadAllLines(Path.Combine(data, "perf.jsonl")).Length == run && File.ReadLines(Path.Combine(data, "perf.jsonl")).Last() == json);
