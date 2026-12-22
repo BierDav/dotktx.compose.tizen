@@ -33,9 +33,7 @@ internal class QuaySessionTest(
             delay(20L)
             opened += videoId
             val own = streams.getValue(videoId)
-            // Not inside the brackets: there DotKt 0.9.42-bierdav.5 can't compile the lambda (ilemit: unscoped CIR type 'System.Type').
-            val index = (opened.count { it == videoId } - 1).coerceAtMost(own.size - 1)
-            return own[index]
+            return own[(opened.count { it == videoId } - 1).coerceAtMost(own.size - 1)]
         }
 
         override suspend fun setIntro(videoId: String, interval: IntroInterval?) {
