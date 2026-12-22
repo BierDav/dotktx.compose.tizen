@@ -57,7 +57,7 @@ IEnumerable<string[]> Instantiations(MethodDefinition helper)
             for (var bit = 0; bit < varying.Length; bit++)
                 if ((mask >> bit & 1) != 0) arguments[varying[bit]] = type;
             // `A : B` holds for B = object and for A = B.
-            if (parameters.All(p => p.Constraints.FirstOrDefault()?.ConstraintType is not GenericParameter b
+            if (parameters.All(p => Constraint(p) is not GenericParameter b
                                     || arguments[b.Position] == Reference || arguments[b.Position] == arguments[p.Position]))
                 yield return arguments;
         }
@@ -66,15 +66,18 @@ IEnumerable<string[]> Instantiations(MethodDefinition helper)
 // The constraint itself satisfies an interface or class constraint; a parameter bounded by another one gets that one's argument.
 static string Bound(GenericParameter p)
 {
-    var constraint = p.Constraints.FirstOrDefault()?.ConstraintType;
-    if (p.Constraints.Count > 1 || p.HasNotNullableValueTypeConstraint || p.HasDefaultConstructorConstraint || constraint is GenericInstanceType)
+    if (p.HasNotNullableValueTypeConstraint || p.HasDefaultConstructorConstraint || Constraint(p) is GenericInstanceType)
         throw new NotSupportedException($"constraints of {p} in {p.DeclaringMethod}");
-    return constraint switch
+    return Constraint(p) switch
     {
         null => Reference,
         GenericParameter other => Bound(other),
-        _ => $"{Escape(constraint)}, {(constraint.Scope is AssemblyNameReference a ? a.Name : constraint.Module.Assembly.Name.Name)}",
+        var constraint => $"{Escape(constraint)}, {(constraint.Scope is AssemblyNameReference a ? a.Name : constraint.Module.Assembly.Name.Name)}",
     };
 }
+
+// The one constraint that says something: every type is a System.Object.
+static TypeReference? Constraint(GenericParameter p) =>
+    p.Constraints.Select(c => c.ConstraintType).SingleOrDefault(t => t.FullName != "System.Object");
 
 static string Escape(TypeReference t) => SecurityElement.Escape(t.FullName.Replace('/', '+'))!;
