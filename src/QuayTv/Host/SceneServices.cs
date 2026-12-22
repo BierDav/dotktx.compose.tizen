@@ -64,7 +64,7 @@ internal sealed class SceneServices : ISceneServices
     {
         if (_player != null) OnUiThread(() => _player.Execute(command));
         else if (command.Type == PlayerCommandType.Open)
-            PlayerStateChanged?.Invoke(new ScenePlayerState { RequestId = command.RequestId, Phase = ScenePlayerPhase.Failed, Error = "This build has no video player" });
+            PlayerStateChanged?.Invoke(new ScenePlayerState { RequestId = command.RequestId, Phase = ScenePlayerPhase.Failed, Error = "This build has no video player", ErrorKind = SceneErrorKind.Unknown });
     }
 
     public void SetVideoRect(VideoRect rect)

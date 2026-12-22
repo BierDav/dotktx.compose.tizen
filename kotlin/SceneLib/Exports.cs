@@ -88,7 +88,8 @@ static unsafe class Exports
         {
             s.Kotlin.playerState(new ScenePlayerState(p->RequestId, p->Phase, p->PlayWhenReady != 0, p->Buffering != 0,
                 p->VideoWidth, p->VideoHeight, p->SelectedAudio, p->SelectedSubtitle, p->Volume, p->Rate, p->PositionMs, p->DurationMs,
-                Tracks(p->AudioTracks, p->AudioTrackCount), Tracks(p->SubtitleTracks, p->SubtitleTrackCount), Text(p->Cue), Text(p->Error)));
+                Tracks(p->AudioTracks, p->AudioTrackCount), Tracks(p->SubtitleTracks, p->SubtitleTrackCount), Text(p->Cue), Text(p->Error),
+                p->ErrorKind, p->CommandId, p->SeekId, p->BufferedStartMs, p->BufferedEndMs, p->IsLive != 0, p->SeekableStartMs, p->SeekableEndMs));
             return Ok;
         }
         catch (Exception e) { return s.Host.Fail("tvs_player_state_changed", e); }
@@ -150,14 +151,14 @@ sealed unsafe class Host(Abi.HostCallbacks callbacks) : SceneHost
                 if (!_closed) callbacks.OpenBrowser(callbacks.Ctx, u);
     }
 
-    public void player(int type, string? url, long positionMs, int requestId, int track, float value, bool flag)
+    public void player(ScenePlayerCommand c)
     {
-        fixed (byte* u = Utf8(url))
+        fixed (byte* url = Utf8(c.url), headers = Utf8(c.headers))
         {
             var command = new Abi.PlayerCommand
             {
-                StructSize = (uint)sizeof(Abi.PlayerCommand), Type = type, Url = u, PositionMs = positionMs, RequestId = requestId, Track = track, Value = value,
-                Flag = flag ? 1 : 0,
+                StructSize = (uint)sizeof(Abi.PlayerCommand), Type = c.type, Url = url, PositionMs = c.positionMs, RequestId = c.requestId, Track = c.track,
+                Value = c.value, Flag = c.flag ? 1 : 0, CommandId = c.commandId, Headers = headers,
             };
             lock (_lock)
                 if (!_closed) callbacks.PlayerCommand(callbacks.Ctx, &command);

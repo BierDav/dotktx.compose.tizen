@@ -30,6 +30,7 @@ struct tvs_scene {
     float density;
     int32_t focus;
     int32_t request_id;
+    int64_t command_id;
     int32_t in_rect;
     int32_t phase, play_when_ready;
     int64_t position_ms, duration_ms;
@@ -140,7 +141,13 @@ static void command(tvs_scene *s, int32_t type, const char *url, int64_t positio
     c.flag = flag;
     c.value = value;
     c.track = -1;
-    if (type == TVS_PLAYER_OPEN) c.request_id = ++s->request_id;
+    if (type == TVS_PLAYER_OPEN) {
+        s->request_id++;
+        s->command_id = 0;
+        c.headers = "Cookie: stub=\xc3\xa4\nUser-Agent: stub";
+    }
+    c.request_id = s->request_id;
+    c.command_id = ++s->command_id;
     s->host.player_command(s->host.ctx, &c);
 }
 
@@ -215,6 +222,9 @@ int32_t tvs_player_state_changed(tvs_scene *s, const tvs_player_state *p) {
         say_tracks(s, "audio", p->audio_tracks, p->audio_track_count);
         say_tracks(s, "subtitle", p->subtitle_tracks, p->subtitle_track_count);
         if (p->cue || p->error) say(s, TVS_LOG_INFO, "stub: cue %s error %s", or_none(p->cue), or_none(p->error));
+        say(s, TVS_LOG_INFO, "stub: command %lld seek %lld buffered %lld-%lld live %d %lld-%lld error kind %d", (long long)p->command_id,
+            (long long)p->seek_id, (long long)p->buffered_start_ms, (long long)p->buffered_end_ms, (int)p->is_live,
+            (long long)p->seekable_start_ms, (long long)p->seekable_end_ms, (int)p->error_kind);
     }
     s->phase = p->phase;
     s->play_when_ready = p->play_when_ready;

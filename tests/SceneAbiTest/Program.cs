@@ -24,6 +24,9 @@ internal static unsafe class Program
         NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (_, _, _) => NativeLibrary.Load(args[0]));
         Console.WriteLine($".NET {Environment.Version}, {RuntimeInformation.RuntimeIdentifier}, {RuntimeInformation.ProcessArchitecture}");
 
+        // The host also runs scenes of version 1, which lack some of this.
+        var v2 = ((delegate* unmanaged[Cdecl]<uint>)NativeLibrary.GetExport(NativeLibrary.Load(args[0]), "tvs_abi_version"))() == 2;
+        Console.WriteLine(v2 ? "a scene of version 2" : "a scene of version 1");
         var scene = new NativeScene(new Services(), "/data/app", "/cache/ä", "de-AT");
         scene.Init(Surface(1920, 1080), 2f);
         Expect(Seen, "log 1 stub: init 1920x1080 density 2.00 data /data/app cache /cache/ä locale de-AT");
@@ -43,8 +46,9 @@ internal static unsafe class Program
         Check("Enter is used", scene.OnKey(Key(RemoteKey.Enter, RemoteKeyAction.Down, "Return", 1L << 33)));
         Expect(Seen,
             "log 1 stub: key 5 action 0 repeat 0 at 8589934592 Return",
-            "player Open https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_adv_example_hevc/master.m3u8 at 60000 request 1 track -1 value 0 flag True",
-            "player SetVolume  at 0 request 0 track -1 value 0.75 flag False");
+            "player Open https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_adv_example_hevc/master.m3u8 at 60000 request 1 track -1 value 0 flag True"
+                + (v2 ? " command 1 headers Cookie: stub=ä|User-Agent: stub" : " command 0 headers "),
+            v2 ? "player SetVolume  at 0 request 1 track -1 value 0.75 flag False command 2 headers " : "player SetVolume  at 0 request 0 track -1 value 0.75 flag False command 0 headers ");
 
         // Only the newest state arrives, before the next frame.
         scene.SetPlayerState(new ScenePlayerState { RequestId = 1, Phase = ScenePlayerPhase.Opening });
@@ -54,13 +58,16 @@ internal static unsafe class Program
             VideoWidth = 3840, VideoHeight = 2160, Volume = 0.75f, Rate = 1.25f, SelectedAudio = 1, SelectedSubtitle = -1,
             AudioTracks = new[] { new SceneTrack(0, "en", null), new SceneTrack(1, "de", "Österreichisch") },
             SubtitleTracks = new[] { new SceneTrack(4, null, "Forced") }, Cue = "„Servus“",
+            CommandId = 1L << 40, SeekId = 12, BufferedStartMs = 59_000, BufferedEndMs = 5_000_000_001, IsLive = true, SeekableStartMs = 7, SeekableEndMs = 5_000_000_002,
+            ErrorKind = SceneErrorKind.Codec,
         });
         Expect(Seen);
         scene.Render(Surface(1280, 720), 5_016_000_000);
         Expect(Seen,
             "log 1 stub: player phase 2 play 1 buffering 1 at 60000/5000000000 ms 3840x2160 volume 0.75 rate 1.25 audio 1 subtitle -1",
             "log 1 stub: audio 0 en (none)", "log 1 stub: audio 1 de Österreichisch", "log 1 stub: subtitle 4 (none) Forced",
-            "log 1 stub: cue „Servus“ error (none)");
+            "log 1 stub: cue „Servus“ error (none)",
+            v2 ? "log 1 stub: command 1099511627776 seek 12 buffered 59000-5000000001 live 1 7-5000000002 error kind 4" : "");
 
         scene.OnKey(Key(RemoteKey.Right, RemoteKeyAction.Down, "Right", 1));
         scene.OnKey(Key(RemoteKey.Enter, RemoteKeyAction.Down, "Return", 2));
@@ -108,6 +115,7 @@ internal static unsafe class Program
     {
         lock (Seen)
         {
+            want = want.Where(w => w != "").ToArray();
             var ok = seen.SequenceEqual(want);
             Check(want.Length == 0 ? "nothing else happened" : want[0], ok);
             if (!ok) Console.WriteLine("  want: " + string.Join("\n        ", want) + "\n  seen: " + string.Join("\n        ", seen));
@@ -121,7 +129,7 @@ internal static unsafe class Program
         public void Log(int level, string message) => Add($"log {level} {message}");
         public void Exit() => Add($"exit on {Environment.CurrentManagedThreadId}");
         public void OpenBrowser(string url) => Add($"browser {url}");
-        public void Player(PlayerCommand c) => Add($"player {c.Type} {c.Url} at {c.PositionMs} request {c.RequestId} track {c.Track} value {c.Value} flag {c.Flag}");
+        public void Player(PlayerCommand c) => Add($"player {c.Type} {c.Url} at {c.PositionMs} request {c.RequestId} track {c.Track} value {c.Value} flag {c.Flag} command {c.CommandId} headers {c.Headers?.Replace('\n', '|')}");
         public void SetVideoRect(VideoRect r) => Add($"video {r.Mode} {r.X} {r.Y} {r.Width} {r.Height}");
     }
 
