@@ -75,12 +75,12 @@ which are open-source Tizen and not Samsung's TV build.
 ### What trimming and AOT break in DotKt code
 
 Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two kinds matter at run time, and
-`samples/kotlin-hello/AotRoots` writes an rd.xml against both:
+`samples/kotlin-hello/AotRoots` writes an rd.xml against both (its README says how to use it):
 
 | Warning | At run time | Example |
 |---|---|---|
 | IL2060, IL3050 `starProjectionInvokeCapturedHelper` (MakeGenericMethod) | "is missing native code" | `CoroutineContext.minusKey`, `Array<Int>.sortWith`, `val x: Int by map`, `serializer<T>()` |
-| IL2075 `erased…Method`, `projected…` (members looked up by name) | "Missing MutableIterator member remove" | `LaunchedEffect`, anything that Compose remembers |
+| IL2075 `erased…Method`, `projected…` (members looked up by name) | "Missing MutableIterator member remove" | `LaunchedEffect`, `MutableSet<T> by set` |
 
 - The app's enums and value classes need code of their own. Pass the assembly's name to AotRoots.
 - kotlinx.serialization: explicit serializers work. The reified functions also need the serialization libraries, the stdlib
