@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- api-version is the platform version (9.0), not the TizenFX API level (12). -->
+<manifest package="org.bierdav.composescene" version="1.0.0" api-version="9.0" xmlns="http://tizen.org/ns/packages">
+  <profile name="tv" />
+  <ui-application appid="org.bierdav.composescene" exec="ComposeScene.dll" type="dotnet" multiple="false" nodisplay="false" taskmanage="true" launch_mode="single">
+    <label>Compose Scene</label>
+    <icon>ComposeScene.png</icon>
+  </ui-application>
+  <privileges>
+    <privilege>http://tizen.org/privilege/internet</privilege>
+    <!-- RemoteKeys.cs asks for the media keys. -->
+    <privilege>http://tizen.org/privilege/tv.inputdevice</privilege>
+  </privileges>
+</manifest>

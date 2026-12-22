@@ -4,6 +4,7 @@ import System.Environment
 import System.GC
 import System.Threading.Monitor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.host.ClrComposeHost
 import androidx.compose.ui.input.key.Key
@@ -15,6 +16,8 @@ import androidx.lifecycle.ClrMainDispatcher
 import androidx.lifecycle.Lifecycle
 import androidx.navigationevent.NavigationEventInput
 import org.jetbrains.skia.Canvas
+import dotktx.compose.tizen.player.TvPlayers
+import kotlin.concurrent.Volatile
 import tvscene.SceneEnvironment
 import tvscene.SceneKey
 import tvscene.ScenePlayerState
@@ -31,23 +34,30 @@ class ComposeContent(private val env: SceneEnvironment, content: @Composable () 
     private val owner = DefaultArchitectureComponentsOwner(enforceMainThread = false)
     private val back = BackInput()
     private val host: ClrComposeHost
-    private var changed = true
+
+    /** Set when everything has to be drawn, whether or not Compose changed anything. */
+    private var redraw = true
+
+    /** Compose wants a frame. It may say so from another thread. */
+    @Volatile
+    private var invalid = true
     private val count = FrameCount()
 
     init {
+        TvPlayers.attach(env.host)
         // For each scene anew: after a loss of the GL context the thread may be another one.
         val thread = Environment.CurrentManagedThreadId
         ClrMainDispatcher.install({ work.post(it) }) { Environment.CurrentManagedThreadId == thread }
         owner.setLifecycleState(Lifecycle.State.RESUMED)
         owner.navigationEventDispatcher.addInput(back)
-        host = ClrComposeHost({ work.post(it) }, env.width, env.height, env.density, TvPlatform(owner))
+        host = ClrComposeHost({ work.post(it) }, env.width, env.height, env.density, TvPlatform(owner)) { invalid = true }
         host.setContent(content)
     }
 
     override fun resize(width: Int, height: Int, density: Float) {
         host.scene.density = Density(density)
         host.resize(width, height)
-        changed = true
+        redraw = true
     }
 
     override fun draw(canvas: Canvas, timeNanos: Long): Boolean {
@@ -58,12 +68,15 @@ class ComposeContent(private val env: SceneEnvironment, content: @Composable () 
     }
 
     private fun drawIfChanged(canvas: Canvas, timeNanos: Long): Boolean {
-        work.run()
-        if (!changed && !host.needsFrame()) return false
+        // The player writes its states on other threads; snapshotFlow only hears of them now.
+        Snapshot.sendApplyNotifications()
+        // Not host.needsFrame(): it allocates 3 KB with DotKt 0.9.41, and this runs 60 times a second while nothing happens.
+        if (!work.run() && !invalid && !redraw) return false
+        invalid = false
         host.frame(timeNanos)
         // Not everything that runs in a frame can be seen.
-        if (!changed && !host.scene.hasPendingDraw) return false
-        changed = false
+        if (!redraw && !host.scene.hasPendingDraw) return false
+        redraw = false
         canvas.clear(0)
         host.scene.draw(canvas.asComposeCanvas())
         return true
@@ -79,10 +92,11 @@ class ComposeContent(private val env: SceneEnvironment, content: @Composable () 
         return if (down) back.hasHandler else back.complete()
     }
 
-    override fun playerState(state: ScenePlayerState) {}
+    override fun playerState(state: ScenePlayerState) = TvPlayers.deliver(state)
 
     override fun dispose() {
         host.close()
+        TvPlayers.detach()
         owner.setLifecycleState(Lifecycle.State.DESTROYED)
         owner.navigationEventDispatcher.dispose()
         work.run() // what the closing has cancelled
@@ -132,10 +146,12 @@ private class WorkQueue {
         }
     }
 
-    fun run() {
+    /** Whether there was any. */
+    fun run(): Boolean {
+        var block = next() ?: return false
         while (true) {
-            val block = next() ?: return
             block()
+            block = next() ?: return true
         }
     }
 }

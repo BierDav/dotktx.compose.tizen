@@ -7,25 +7,17 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using DotKtX.Compose.Tizen.Host;
+using static Screen;
 
 /// <summary>
 /// SkiaSceneTest &lt;libtvscene.so&gt; &lt;frames for the leak check&gt; [directory for pictures] [height of those frames, 1080]
 /// Drives kotlin/SkiaScene through the host's own <see cref="NativeScene"/>, and checks the pixels of DemoContent.kt.
-/// The library must be built with CountSkiaObjects=true.
 /// </summary>
 internal static class Program
 {
     private const long Second = 1_000_000_000;
     private static readonly List<string> Log = new();
-    private static int _failures;
     private static VideoRect? _video;
-    private static byte[] _pixels = Array.Empty<byte>();
-    private static int _width, _height;
-    private static float _density;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MallInfo { public int Arena, FreeBlocks, FastBlocks, Mapped, MappedBytes, MaxUsed, FastBytes, Used, Free, Top; }
-    [DllImport("libc.so.6")] private static extern MallInfo mallinfo();
 
     private static int Main(string[] args)
     {
@@ -94,15 +86,14 @@ internal static class Program
         var time = clock.Elapsed.TotalMilliseconds;
         host = (GC.GetAllocatedBytesForCurrentThread() - host) / frames;
         var (objectsAfter, usedAfter, glAfter) = Alive(scene);
-        Check($"no Skia object leaks in {frames} frames: {objectsBefore.Alive} alive before, {objectsAfter.Alive} after, {objectsAfter.Created - objectsBefore.Created} created", objectsBefore.Alive == objectsAfter.Alive && objectsAfter.Alive > 0);
-        Console.WriteLine($"     {objectsAfter.Text}");
+        Check($"no Skia object leaks in {frames} frames: {objectsBefore} alive before, {objectsAfter} after", objectsBefore == objectsAfter && objectsAfter > 0);
         Check($"no GL object leaks: {glAfter}", glBefore == glAfter);
         Check($"native heap: {usedBefore / 1024} KB before, {usedAfter / 1024} KB after, {(usedAfter - usedBefore) / frames} bytes per frame", (usedAfter - usedBefore) / frames < 100);
         lock (Log) Console.WriteLine("cost: " + Log.Last(l => l.Contains("allocated per frame")) + $"; in this .NET {host} bytes; {time / frames:0.00} ms per frame of {height} lines with GL");
 
         // ---- the context goes away ----
         scene.Dispose();
-        Check($"disposing frees all Skia objects: {Objects().Text}", Objects().Alive == 0);
+        Check($"disposing frees all Skia objects: {Objects()} alive", Objects() == 0);
         Console.WriteLine($"     GL afterwards: {HeadlessGl.Objects()}");
         Check("no GL error after dispose", HeadlessGl.Error() == 0);
         gl.Destroy();
@@ -116,7 +107,7 @@ internal static class Program
 
         gl.Destroy(); // lost: nothing is current when the host gets to dispose the scene
         scene.Dispose();
-        Check($"a lost context frees all Skia objects: {Objects().Text}", Objects().Alive == 0);
+        Check($"a lost context frees all Skia objects: {Objects()} alive", Objects() == 0);
         gl = new HeadlessGl();
         framebuffer = gl.MakeFramebuffer(1920, 1080);
         scene.Init(HeadlessGl.Info(framebuffer, 1920, 1080), 2f);
@@ -126,8 +117,8 @@ internal static class Program
         scene.Dispose();
 
         lock (Log) foreach (var error in Log.Where(l => l.StartsWith("3 "))) Check(error, false);
-        Console.WriteLine(_failures == 0 ? "Skia scene test passed" : $"{_failures} checks failed");
-        return _failures == 0 ? 0 : 1;
+        Console.WriteLine(Failures == 0 ? "Skia scene test passed" : $"{Failures} checks failed");
+        return Failures == 0 ? 0 : 1;
     }
 
     private static void Run(NativeScene scene, HeadlessGl gl, GlContextInfo info, int frames)
@@ -143,59 +134,28 @@ internal static class Program
         }
     }
 
-    private static ((int Alive, long Created, string Text), long, string) Alive(NativeScene scene)
+    private static (int, long, string) Alive(NativeScene scene)
     {
         Press(scene, RemoteKey.Info);
-        var m = mallinfo();
-        return (Objects(), (uint)m.Used + (long)(uint)m.MappedBytes, HeadlessGl.Objects());
+        return (Objects(), NativeHeap(), HeadlessGl.Objects());
     }
 
-    private static (int Alive, long Created, string Text) Objects()
+    /// <summary>What the library logged last: at the Info key and after dispose.</summary>
+    private static int Objects()
     {
-        lock (Log)
-        {
-            var text = Log.Last(l => l.Contains("skia objects: "));
-            var m = Regex.Match(text, "([0-9-]+) alive of ([0-9]+)");
-            return (int.Parse(m.Groups[1].Value), long.Parse(m.Groups[2].Value), text.Substring(text.IndexOf(": ") + 2));
-        }
+        lock (Log) return int.Parse(Regex.Match(Log.Last(l => l.Contains("skia objects: ")), "([0-9-]+) alive").Groups[1].Value);
     }
 
     private static void Press(NativeScene scene, RemoteKey key) =>
         Check($"{key} is used", scene.OnKey(new RemoteKeyEvent(key, RemoteKeyAction.Down, false, key.ToString(), 0, 0)), quiet: true);
 
-    // ---- pixels ----
-
-    private static void See(int framebuffer, int width, int height, float density)
-    {
-        _pixels = HeadlessGl.Read(framebuffer, width, height);
-        (_width, _height, _density) = (width, height, density);
-    }
-
-    private static (int R, int G, int B, int A) At(int x, int y)
-    {
-        var i = ((_height - 1 - y) * _width + x) * 4;
-        return (_pixels[i], _pixels[i + 1], _pixels[i + 2], _pixels[i + 3]);
-    }
-
-    private static (int, int, int) Rgb(int rgb) => (rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255);
-
-    private static (int, int, int) Mix((int R, int G, int B) a, (int R, int G, int B) b, float t) =>
-        ((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+    // ---- what DemoContent.kt draws ----
 
     private static (int, int, int) Background(float y) => Mix((13, 18, 38), (51, 26, 89), y / 540);
 
-    /// <summary>A pixel at a place in dp.</summary>
-    private static bool Pixel(string what, float x, float y, (int R, int G, int B) want, bool quiet = false)
-    {
-        var got = At((int)(x * _density), (int)(y * _density));
-        var ok = got.A == 255 && Math.Abs(got.R - want.R) <= 4 && Math.Abs(got.G - want.G) <= 4 && Math.Abs(got.B - want.B) <= 4;
-        Check(ok ? what : $"{what}: {got} instead of {want} at {x},{y} dp", ok, quiet);
-        return ok;
-    }
-
     private static void CheckPicture(string when, float circleX)
     {
-        var before = _failures;
+        var before = Failures;
         // The circle moves 100 dp a second, the triangle turns by 90 degrees.
         var right = circleX == 160;
         foreach (var (what, x, y, want) in new (string, float, float, (int, int, int))[]
@@ -213,16 +173,7 @@ internal static class Program
         var ink = Ink(60, 44, 308, 34);
         Check($"{when}: the title's ink covers {ink:0.0} % of its box", ink is > 15 and < 30, quiet: true);
         Check($"{when}: nothing right of the title", Ink(380, 44, 100, 34) == 0, quiet: true);
-        Check($"{when}: 22 places have the right colours, the title covers {ink:0.0} %", _failures == before);
-    }
-
-    private static double Ink(float x, float y, float width, float height)
-    {
-        int ink = 0, all = 0;
-        for (var py = (int)(y * _density); py < (y + height) * _density; py++)
-        for (var px = (int)(x * _density); px < (x + width) * _density; px++, all++)
-            if (At(px, py) is { R: > 128, G: > 128, B: > 128 }) ink++;
-        return 100.0 * ink / all;
+        Check($"{when}: 22 places have the right colours, the title covers {ink:0.0} %", Failures == before);
     }
 
     private static void CheckHole(string what, int x, int y, int width, int height)
@@ -236,17 +187,6 @@ internal static class Program
         for (var px = x - 1; px <= x + width; px++) closed &= At(px, y - 1).A == 255 && At(px, y + height).A == 255;
         for (var py = y - 1; py <= y + height; py++) closed &= At(x - 1, py).A == 255 && At(x + width, py).A == 255;
         Check($"{what}: all {width}x{height} pixels are transparent and none around them", clear && closed);
-    }
-
-    private static void Save(string? directory, string name)
-    {
-        if (directory != null) HeadlessGl.SavePng(Path.Combine(directory, name + ".png"), _pixels, _width, _height);
-    }
-
-    private static void Check(string what, bool ok, bool quiet = false)
-    {
-        if (!ok) _failures++;
-        if (!ok || !quiet) Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {what}");
     }
 
     private sealed class Services : ISceneServices

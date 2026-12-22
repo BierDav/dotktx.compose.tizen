@@ -19,6 +19,7 @@ import tvscene.TvScene
 
 private const val GL_SAMPLES = 0x80A9
 private const val GL_STENCIL_BITS = 0x0D57
+private const val KEY_INFO = 33
 
 /**
  * Draws a [SkiaContent] into the framebuffer that each frame call names. [createContent] runs once Skia has its context.
@@ -88,7 +89,14 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
         target = null
     }
 
-    override fun key(event: SceneKey): Boolean = content.key(event)
+    override fun key(event: SceneKey): Boolean {
+        if (event.key == KEY_INFO && event.action == 0) logObjects()
+        return content.key(event)
+    }
+
+    /** Those not closed or collected yet. */
+    private fun logObjects() = env.host.log(1, "skia objects: ${NativeReleaseQueue.liveCount} alive")
+
     override fun playerState(state: ScenePlayerState) = content.playerState(state)
 
     override fun dispose() {
@@ -100,6 +108,7 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
         context.close()
         // What is collected later only has memory left to free, so any thread may.
         NativeReleaseQueue.detach()
+        logObjects()
     }
 }
 
