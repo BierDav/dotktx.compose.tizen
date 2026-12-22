@@ -20,12 +20,23 @@
  *     calls are the same machine code for the soft-float (armel) and hard-float (armhf) conventions.
  *   - No struct is passed or returned by value. Every member has a fixed width and its natural alignment,
  *     padded explicitly (except after a last pointer), so ARM and x86-64 differ only in their pointers.
- *   - Every struct starts with struct_size, set by whoever fills it in. Within one TVS_ABI_VERSION members
- *     are only appended; a reader ignores members beyond struct_size. Anything else raises the version.
+ *   - Every struct starts with struct_size, set by whoever fills it in. Members are only appended, never inside
+ *     the padding at the end of the struct before; a reader ignores members beyond struct_size and takes the ones
+ *     a shorter struct lacks as 0.
  *   - Strings are NUL-terminated UTF-8. A pointer (string, array or struct) is valid only during the call
  *     that passes it: copy what you keep. A NULL string means "none".
  *   - No exception may cross the boundary, in either direction. Catch, log, and return an error.
  *   - Reserved members are 0.
+ *
+ * VERSIONS
+ *   1  The first one.
+ *   2  For the player: every command carries the request_id of its stream and a command_id, OPEN takes HTTP headers,
+ *      and the state says which command and which seek it already includes, the kind of an error, the buffered range
+ *      and a live stream's window. TVS_VIDEO_CROP. "Since 2" marks the new members. A scene has to:
+ *        - set request_id and command_id in every tvs_player_command (0 still works, but then a command meant for
+ *          an earlier stream reaches the new one, and the state's command_id and seek_id say nothing);
+ *        - return 2 from tvs_abi_version and expect abi_version 2 in tvs_init.
+ *      A host of version 2 also runs a scene of version 1: it passes that version in tvs_init, and the longer structs.
  */
 #ifndef TVSCENE_H
 #define TVSCENE_H
@@ -37,7 +48,7 @@
 extern "C" {
 #endif
 
-#define TVS_ABI_VERSION 1
+#define TVS_ABI_VERSION 2
 
 #if defined(__GNUC__)
 #define TVS_EXPORT __attribute__((visibility("default")))
@@ -69,7 +80,7 @@ typedef enum {
     TVS_PLAYER_CLOSE = 2,           /* releases the player and the video plane */
     TVS_PLAYER_PLAY = 3,
     TVS_PLAYER_PAUSE = 4,
-    TVS_PLAYER_SEEK = 5,            /* position_ms */
+    TVS_PLAYER_SEEK = 5,            /* position_ms; its command_id comes back as tvs_player_state.seek_id */
     TVS_PLAYER_SELECT_AUDIO = 6,    /* track: tvs_track.index */
     TVS_PLAYER_SELECT_SUBTITLE = 7, /* track: tvs_track.index, or -1 for off */
     TVS_PLAYER_SET_VOLUME = 8,      /* value: 0..1 */
@@ -81,17 +92,28 @@ typedef struct {
     uint32_t struct_size;
     int32_t type;        /* tvs_player_command_type */
     int64_t position_ms;
-    int32_t request_id;  /* OPEN only: comes back in every tvs_player_state of that stream */
+    int32_t request_id;  /* the stream, a number the scene chooses in OPEN: comes back in its every tvs_player_state.
+                            Since 2 also in the other commands, which the host drops when another stream is open.
+                            0 there means the open one. */
     int32_t track;
     float value;
     int32_t flag;
     const char *url;
+    /* Since 2. Counts up from 1 within a stream, OPEN included. */
+#if UINTPTR_MAX == UINT32_MAX
+    uint32_t reserved;
+#endif
+    int64_t command_id;
+    /* Since 2, OPEN only: HTTP request headers for the playlists and segments, "Name: value" lines separated by \n, or
+     * NULL. The TV's player can only send Cookie and User-Agent; with any other header the stream fails. */
+    const char *headers;
 } tvs_player_command;
 
 typedef enum {
     TVS_VIDEO_FILL = 0, /* the whole window, letterboxed; the rectangle is ignored */
     TVS_VIDEO_RECT = 1, /* letterboxed inside the rectangle */
-    TVS_VIDEO_HIDDEN = 2
+    TVS_VIDEO_HIDDEN = 2,
+    TVS_VIDEO_CROP = 3  /* since 2: fills the rectangle; what sticks out of it is cut off where the TV can */
 } tvs_video_mode;
 
 /* Where the video plane shows, in surface pixels from the top left (those of tvs_init and tvs_resize).
@@ -123,7 +145,7 @@ typedef void *(*tvs_get_proc_address)(const char *name);
 
 typedef struct {
     uint32_t struct_size;
-    uint32_t abi_version; /* TVS_ABI_VERSION the host was built with */
+    uint32_t abi_version; /* the version both speak: the scene's, unless the host refused it */
     int32_t width, height; /* surface size in pixels */
     float density;         /* pixels per dp: 2.0 on a 1920 pixel wide surface (960 dp) */
     uint32_t reserved;
@@ -196,6 +218,14 @@ typedef enum {
     TVS_PHASE_FAILED = 4
 } tvs_player_phase;
 
+typedef enum { /* since 2 */
+    TVS_ERROR_NONE = 0,    /* no error, or a host of version 1 */
+    TVS_ERROR_UNKNOWN = 1, /* anything else, e.g. another app took the player */
+    TVS_ERROR_SOURCE = 2,  /* no such stream, or not one the TV can read */
+    TVS_ERROR_NETWORK = 3,
+    TVS_ERROR_CODEC = 4
+} tvs_error_kind;
+
 typedef struct {
     int32_t index; /* what TVS_PLAYER_SELECT_* takes */
     uint32_t reserved;
@@ -207,8 +237,8 @@ typedef struct {
     uint32_t struct_size;
     int32_t request_id; /* of the OPEN this state belongs to; drop states of an earlier one */
     int32_t phase;      /* tvs_player_phase */
-    int32_t play_when_ready;
-    int32_t buffering;
+    int32_t play_when_ready; /* since 2: 0 with a command_id not older than the last PLAY means the TV paused by itself */
+    int32_t buffering;       /* it waits for media where it stands, or still seeks */
     int32_t video_width, video_height; /* 0 until known */
     int32_t selected_audio;            /* -1: none */
     int32_t selected_subtitle;         /* -1: off */
@@ -216,16 +246,24 @@ typedef struct {
     float rate;
     uint32_t reserved;
     int64_t position_ms;
-    int64_t duration_ms; /* 0 until known */
+    int64_t duration_ms; /* 0 until known, and for a live stream */
     const tvs_track *audio_tracks;
     const tvs_track *subtitle_tracks;
     int32_t audio_track_count;
     int32_t subtitle_track_count;
     const char *cue;   /* the subtitle text to show now, or NULL */
     const char *error; /* set in TVS_PHASE_FAILED */
+    /* Since 2, to the end. */
+    int64_t command_id; /* the newest command of this stream that the state includes. States older than a command say
+                           nothing about it: ignore the ENDED that comes right after a SEEK was sent, for example. */
+    int64_t seek_id;    /* the command_id of the newest SEEK that landed. Of several in a row only the last one runs. */
+    int64_t buffered_start_ms, buffered_end_ms; /* what is loaded around the position; both 0 when unknown */
+    int64_t seekable_start_ms, seekable_end_ms; /* a live stream's window; both 0 when unknown or not live */
+    int32_t is_live;
+    int32_t error_kind; /* tvs_error_kind */
 } tvs_player_state;
 
-/* Any thread, before anything else. Returns TVS_ABI_VERSION. The host refuses another version. */
+/* Any thread, before anything else. Returns TVS_ABI_VERSION. The host refuses a version it does not know. */
 TVS_EXPORT uint32_t tvs_abi_version(void);
 
 /* GL thread, once the context is current. On TVS_OK *out_scene is set. If the system drops the GL context,
@@ -261,7 +299,10 @@ TVS_EXPORT void tvs_dispose(tvs_scene *scene);
 #define TVS_SIZE(type, size32, size64) \
     TVS_ASSERT(sizeof(type) == (sizeof(void *) == 4 ? (size32) : (size64)), #type " has an unexpected size")
 
-TVS_SIZE(tvs_player_command, 40, 40);
+TVS_SIZE(tvs_player_command, 56, 56);
+/* What version 1 did not have starts after all of its struct, padding included. */
+TVS_ASSERT(offsetof(tvs_player_command, command_id) == 40, "tvs_player_command changed for version 1");
+TVS_ASSERT(offsetof(tvs_player_state, command_id) == (sizeof(void *) == 4 ? 88 : 104), "tvs_player_state changed for version 1");
 TVS_SIZE(tvs_video_rect, 24, 24);
 TVS_SIZE(tvs_host_callbacks, 32, 56);
 TVS_SIZE(tvs_init_params, 44, 64);
@@ -269,7 +310,7 @@ TVS_SIZE(tvs_resize_params, 16, 16);
 TVS_SIZE(tvs_frame_params, 24, 24);
 TVS_SIZE(tvs_key_event, 32, 32);
 TVS_SIZE(tvs_track, 16, 24);
-TVS_SIZE(tvs_player_state, 88, 104);
+TVS_SIZE(tvs_player_state, 144, 160);
 
 #ifdef __cplusplus
 }

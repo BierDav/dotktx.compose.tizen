@@ -1,0 +1,11 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- The TV's player for a Kotlin scene, through the C ABI (../SceneApi). ../nucleus puts Nucleus's API on top. -->
+  <PropertyGroup>
+    <AssemblyName>DotKtX.Compose.Tizen.Player.Kt</AssemblyName>
+    <PackageId>DotKtX.Compose.Tizen.Player.Kt</PackageId>
+    <Description>The video player of a Tizen TV for a Kotlin scene.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SceneApi/SceneApi.ktproj" />
+  </ItemGroup>
+</Project>

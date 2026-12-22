@@ -7,7 +7,14 @@ namespace DotKtX.Compose.Tizen.Host;
 /// <summary>native/include/tvscene.h in C#, member for member. The header has the documentation and the rules.</summary>
 internal static unsafe class NativeSceneAbi
 {
-    public const uint Version = 1;
+    public const uint Version = 2;
+
+    /// <summary>The oldest scene the host still runs.</summary>
+    public const uint OldestVersion = 1;
+
+    /// <summary>struct_size of a version 1 tvs_player_command.</summary>
+    public const uint PlayerCommandSizeV1 = 40;
+
     private const string Library = "tvscene";
 
     [StructLayout(LayoutKind.Sequential)]
@@ -21,6 +28,9 @@ internal static unsafe class NativeSceneAbi
         public float Value;
         public int Flag;
         public byte* Url;
+        // The 4 bytes the header reserves on 32 bits are the padding that CommandId's alignment puts here anyway.
+        public long CommandId;
+        public byte* Headers;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -118,6 +128,12 @@ internal static unsafe class NativeSceneAbi
         public int SubtitleTrackCount;
         public byte* Cue;
         public byte* Error;
+        public long CommandId;
+        public long SeekId;
+        public long BufferedStartMs, BufferedEndMs;
+        public long SeekableStartMs, SeekableEndMs;
+        public int IsLive;
+        public int ErrorKind;
     }
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern uint tvs_abi_version();
@@ -131,7 +147,7 @@ internal static unsafe class NativeSceneAbi
     /// <summary>The sizes the header asserts, on 32 and 64 bits.</summary>
     public static void CheckLayout()
     {
-        Check<PlayerCommand>(40, 40);
+        Check<PlayerCommand>(56, 56);
         Check<VideoRect>(24, 24);
         Check<HostCallbacks>(32, 56);
         Check<InitParams>(44, 64);
@@ -139,7 +155,16 @@ internal static unsafe class NativeSceneAbi
         Check<FrameParams>(24, 24);
         Check<KeyEvent>(32, 32);
         Check<Track>(16, 24);
-        Check<PlayerState>(88, 104);
+        Check<PlayerState>(144, 160);
+    }
+
+    /// <summary>Copies a struct from the other side: what a shorter, older one lacks is 0.</summary>
+    public static T Read<T>(T* p) where T : unmanaged
+    {
+        T copy = default;
+        // Every struct starts with its struct_size.
+        Buffer.MemoryCopy(p, &copy, sizeof(T), Math.Min(*(uint*)p, (uint)sizeof(T)));
+        return copy;
     }
 
     private static void Check<T>(int size32, int size64) where T : unmanaged

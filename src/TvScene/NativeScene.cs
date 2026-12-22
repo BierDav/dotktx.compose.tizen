@@ -20,14 +20,16 @@ public sealed unsafe class NativeScene : IComposeSceneHost
     private float _density;
     private ScenePlayerState? _playerState;
     private int _lastError;
+    private readonly uint _version;
 
     /// <exception cref="DllNotFoundException">no libtvscene.so, or it does not load here</exception>
     /// <exception cref="InvalidOperationException">it speaks another ABI version</exception>
     public NativeScene(ISceneServices services, string dataDir, string cacheDir, string locale)
     {
         NativeSceneAbi.CheckLayout();
-        var version = NativeSceneAbi.tvs_abi_version();
-        if (version != NativeSceneAbi.Version) throw new InvalidOperationException($"libtvscene.so has ABI version {version}, the host has {NativeSceneAbi.Version}");
+        _version = NativeSceneAbi.tvs_abi_version();
+        if (_version is < NativeSceneAbi.OldestVersion or > NativeSceneAbi.Version)
+            throw new InvalidOperationException($"libtvscene.so has ABI version {_version}, the host has {NativeSceneAbi.OldestVersion} to {NativeSceneAbi.Version}");
         _services = services;
         _dataDir = dataDir;
         _cacheDir = cacheDir;
@@ -66,7 +68,7 @@ public sealed unsafe class NativeScene : IComposeSceneHost
         var p = new NativeSceneAbi.InitParams
         {
             StructSize = Size<NativeSceneAbi.InitParams>(),
-            AbiVersion = NativeSceneAbi.Version,
+            AbiVersion = _version,
             Width = gl.Width,
             Height = gl.Height,
             Density = density,
@@ -147,6 +149,14 @@ public sealed unsafe class NativeScene : IComposeSceneHost
                 SubtitleTrackCount = subtitles.Length,
                 Cue = strings.Add(s.Cue),
                 Error = strings.Add(s.Error),
+                CommandId = s.CommandId,
+                SeekId = s.SeekId,
+                BufferedStartMs = s.BufferedStartMs,
+                BufferedEndMs = s.BufferedEndMs,
+                SeekableStartMs = s.SeekableStartMs,
+                SeekableEndMs = s.SeekableEndMs,
+                IsLive = s.IsLive ? 1 : 0,
+                ErrorKind = (int)s.ErrorKind,
             };
             Check("tvs_player_state_changed", NativeSceneAbi.tvs_player_state_changed(_scene, &p));
         }
@@ -202,10 +212,12 @@ public sealed unsafe class NativeScene : IComposeSceneHost
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void OnPlayerCommand(IntPtr ctx, NativeSceneAbi.PlayerCommand* c)
+    private static void OnPlayerCommand(IntPtr ctx, NativeSceneAbi.PlayerCommand* p)
     {
-        if (c == null || c->StructSize < Size<NativeSceneAbi.PlayerCommand>()) return;
-        var command = new PlayerCommand((PlayerCommandType)c->Type, Marshal.PtrToStringUTF8((IntPtr)c->Url), c->PositionMs, c->RequestId, c->Track, c->Value, c->Flag != 0);
+        if (p == null || p->StructSize < NativeSceneAbi.PlayerCommandSizeV1) return;
+        var c = NativeSceneAbi.Read(p);
+        var command = new PlayerCommand((PlayerCommandType)c.Type, Marshal.PtrToStringUTF8((IntPtr)c.Url), c.PositionMs, c.RequestId, c.Track, c.Value, c.Flag != 0,
+            c.CommandId, Marshal.PtrToStringUTF8((IntPtr)c.Headers));
         Guard(ctx, s => s.Player(command));
     }
 

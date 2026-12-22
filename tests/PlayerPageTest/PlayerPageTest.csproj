@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs samples/PlayerSample's checks on a PC against the fake player, and its media server against ffmpeg. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <Nullable>enable</Nullable>
+    <LangVersion>10</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../samples/PlayerSample/MediaServer.cs;../../samples/PlayerSample/PlayerChecks.cs;../../samples/PlayerSample/Report.cs" />
+    <ProjectReference Include="../../src/DotKtX.Compose.Tizen.Player.Core/DotKtX.Compose.Tizen.Player.Core.csproj" />
+  </ItemGroup>
+</Project>

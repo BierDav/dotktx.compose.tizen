@@ -25,7 +25,7 @@ interface SceneHost {
     fun log(level: Int, message: String)
     fun exit()
     fun openBrowser(url: String)
-    fun player(type: Int, url: String?, positionMs: Long, requestId: Int, track: Int, value: Float, flag: Boolean)
+    fun player(command: ScenePlayerCommand)
     fun videoRect(mode: Int, x: Int, y: Int, width: Int, height: Int)
 }
 
@@ -67,6 +67,19 @@ class SceneEnvironment(
 
 class SceneKey(val key: Int, val action: Int, val isRepeat: Boolean, val timeMillis: Long, val platformName: String?)
 
+/** tvs_player_command. [track] is -1 where it means nothing. */
+class ScenePlayerCommand(
+    val type: Int,
+    val requestId: Int,
+    val commandId: Long = 0,
+    val url: String? = null,
+    val headers: String? = null,
+    val positionMs: Long = 0,
+    val track: Int = -1,
+    val value: Float = 0f,
+    val flag: Boolean = false,
+)
+
 class SceneTrack(val index: Int, val language: String?, val label: String?)
 
 class ScenePlayerState(
@@ -86,4 +99,12 @@ class ScenePlayerState(
     val subtitleTracks: Array<SceneTrack>,
     val cue: String?,
     val error: String?,
+    val errorKind: Int,
+    val commandId: Long,
+    val seekId: Long,
+    val bufferedStartMs: Long,
+    val bufferedEndMs: Long,
+    val isLive: Boolean,
+    val seekableStartMs: Long,
+    val seekableEndMs: Long,
 )
