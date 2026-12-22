@@ -7,12 +7,13 @@ using System.Threading;
 using Abi = DotKtX.Compose.Tizen.Host.NativeSceneAbi;
 
 // SceneLibTest <libtvscene.so> [--no-stress]: the error results of tvscene.h, a Kotlin exception that must not cross
-// the boundary, and frames while both runtimes collect garbage. --no-stress leaves out the last one (qemu hangs in it).
+// the boundary, and frames while both runtimes collect garbage. --no-stress leaves out the last one (ordinary qemu aborts in it).
 internal static unsafe class Program
 {
     private static readonly List<string> Log = new();
     private static int _failures, _callbacks;
     private static bool _noGl;
+    private static volatile bool _stop;
 
     private static int Main(string[] args)
     {
@@ -47,9 +48,9 @@ internal static unsafe class Program
     // Every frame recomposes and calls back into this runtime for GL.
     private static void Load(IntPtr scene)
     {
-        var stop = false;
-        var spinner = new Thread(() => { while (!Volatile.Read(ref stop)) { } });
-        var collector = new Thread(() => { while (!Volatile.Read(ref stop)) { GC.KeepAlive(new byte[5000]); GC.Collect(0); Thread.Sleep(1); } });
+        // A volatile field: Volatile.Read in such a loop hangs Tizen's .NET 6 without any library (docs/clr-notes.md).
+        var spinner = new Thread(() => { while (!_stop) { } });
+        var collector = new Thread(() => { while (!_stop) { GC.KeepAlive(new byte[5000]); GC.Collect(0); Thread.Sleep(1); } });
         spinner.Start();
         collector.Start();
         var until = Environment.TickCount64 + 10_000;
@@ -60,7 +61,7 @@ internal static unsafe class Program
             if (Frame(scene, frames) == 1) drawn++;
             lock (Log) Log.Clear();
         }
-        Volatile.Write(ref stop, true);
+        _stop = true;
         spinner.Join();
         collector.Join();
         Check($"{drawn} frames in 10 s while this runtime collected {GC.CollectionCount(0)} times", drawn == frames - 1 && GC.CollectionCount(0) > 100);
