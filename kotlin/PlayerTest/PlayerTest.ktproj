@@ -1,0 +1,17 @@
+<Project Sdk="DotKt.Sdk">
+  <!-- A scene that puts Nucleus's player API through its paces, the way Quay's PlayerSession uses it, and logs what it finds.
+       tests/PlayerSceneTest runs it as a NativeAOT library, ../PlayerTestJit in the same process on .NET 10. -->
+  <PropertyGroup>
+    <AssemblyName>PlayerTest</AssemblyName>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../nucleus/MediaPlayer/MediaPlayer.ktproj" />
+    <ProjectReference Include="../nucleus/MediaEngine/MediaEngine.ktproj" />
+    <ProjectReference Include="../player/Player.ktproj" />
+    <ProjectReference Include="../SceneApi/SceneApi.ktproj" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Ui.Text" Version="$(DotKtXComposeUiVersion)" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
+    <PackageReference Include="DotKtX.AtomicFU" Version="$(DotKtXAtomicFUVersion)" />
+  </ItemGroup>
+</Project>
