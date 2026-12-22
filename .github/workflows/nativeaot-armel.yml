@@ -10,7 +10,7 @@ name: nativeaot-armel
 on:
   push:
     branches: [clr/aot]
-    paths: ["samples/kotlin-hello/**", "eng/**", ".github/workflows/nativeaot-armel.yml"]
+    paths: ["samples/kotlin-hello/**", "samples/AotProbe/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/nativeaot-armel.yml"]
   workflow_dispatch:
 
 permissions:
@@ -211,6 +211,8 @@ jobs:
           ls -la out/armel
       - name: ABI, glibc and kernel helper check
         run: eng/check-armel.sh out/armel/libkotlinhello.so 2.30
+      - uses: actions/upload-artifact@v4
+        with: { name: "so-${{ matrix.app }}-${{ matrix.dotnet }}", path: out/armel/*.so }
       - name: Run in a C process (qemu, Tizen 9 root file system)
         run: |
           GCC=$(ls -d build/usr/lib/gcc/*/9*)
@@ -219,23 +221,137 @@ jobs:
           mkdir -p run/app run/proc run/dev run/tmp && cp out/armel/libkotlinhello.so out/probes-jit.txt out/harness/HelloAot.Harness.dll run/app/
           sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
           sudo timeout 120 chroot run /host /app/libkotlinhello.so
-      - name: Control, .NET 6.0.9 alone under stock qemu
-        continue-on-error: true
-        run: sudo timeout 120 chroot run $TIZEN_NET/corerun -c $TIZEN_NET /app/HelloAot.Harness.dll --host-gc
-      # CoreCLR 6 returns from its thread suspension signal with bit 0 (Thumb) set in the saved PC. An ARM CPU ignores
-      # that bit on the return; qemu keeps it and then asserts. This qemu clears it.
       - uses: actions/download-artifact@v4
         with: { name: qemu-arm }
-      - name: Control, .NET 6.0.9 alone under the fixed qemu
-        run: |
-          chmod +x qemu-arm && cp qemu-arm run/qemu-arm
-          sudo timeout 120 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET /app/HelloAot.Harness.dll --host-gc
       - name: Run in Tizen 9's own .NET 6.0.9
         run: |
-          for i in 1 2 3; do
-            sudo timeout 300 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET /app/HelloAot.Harness.dll \
-              /app/libkotlinhello.so ${{ matrix.app == 'kotlin' && '/app/probes-jit.txt' || '--boundary' }}
+          chmod +x qemu-arm && cp qemu-arm run/qemu-arm
+          sudo timeout 200 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET /app/HelloAot.Harness.dll \
+            /app/libkotlinhello.so ${{ matrix.app == 'kotlin' && '/app/probes-jit.txt' || '--boundary' }} --no-stress
+
+  # Garbage collections under load, in Tizen's .NET 6.0.9 alone (the control) and in both runtimes at once. Recorded, not
+  # required: stock qemu aborts in the control too. CoreCLR 6 returns from its thread suspension signal with bit 0
+  # (Thumb) set in the saved PC. An ARM CPU ignores that bit on the return; qemu keeps it and then asserts. The qemu of
+  # the job above clears it. samples/AotProbe runs the same load on a TV.
+  stress:
+    needs: [armel]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "stock qemu, .NET alone", qemu: stock, args: "--host-gc" }
+          - { name: "fixed qemu, .NET alone", qemu: fixed, args: "--host-gc" }
+          - { name: "fixed qemu, .NET alone, system calls", qemu: fixed, args: "--host-gc", strace: "-strace" }
+          - { name: "fixed qemu, both", qemu: fixed, args: "/app/libkotlinhello.so /app/probes-jit.txt" }
+    name: stress (${{ matrix.name }})
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: rootfs }
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/download-artifact@v4
+        with: { name: so-kotlin-11.0.1, path: so }
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - name: Load
+        continue-on-error: true
+        run: |
+          mkdir run && tar -xzf rootfs-run.tar.gz -C run
+          mkdir -p run/app run/proc run/dev run/tmp && cp so/libkotlinhello.so out/probes-jit.txt out/harness/HelloAot.Harness.dll run/app/
+          sudo mount -t proc proc run/proc && sudo mount --rbind /dev run/dev
+          if [ ${{ matrix.qemu }} = stock ]; then
+            sudo apt-get update -q && sudo apt-get install -yq qemu-user >/dev/null
+            # Dynamic, so not from inside the chroot.
+            Q="sudo timeout -s KILL 60 qemu-arm -L run run"; A="$(echo '${{ matrix.args }}')"; D=run/app
+          else
+            chmod +x qemu-arm && cp qemu-arm run/
+            Q="sudo timeout -s KILL 60 chroot run /qemu-arm ${{ matrix.strace }} "; A='${{ matrix.args }}'; D=/app
+          fi
+          N=/usr/share/dotnet/shared/Microsoft.NETCore.App/6.0.9
+          code=0; $Q$N/corerun -c $N $D/HelloAot.Harness.dll $A >log.txt 2>&1 || code=$?
+          tail -150 log.txt | cut -c1-300; echo "exit code $code"; exit $code
+
+  # samples/AotProbe: the same on a real TV.
+  tpk:
+    needs: [armel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults: { run: { working-directory: samples/AotProbe } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/download-artifact@v4
+        with: { name: so-kotlin-11.0.1, path: samples/AotProbe/native }
+      - name: Install the Tizen workload
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
+          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
+          sudo chown -R "$USER" "$DOTNET_ROOT"
+          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+      - run: dotnet build AotProbe.csproj -c Release
+      - name: Check the TPK
+        run: |
+          cp bin/Release/net6.0-tizen9.0/*.tpk AotProbe.tpk
+          unzip -l AotProbe.tpk
+          unzip -p AotProbe.tpk tizen-manifest.xml
+          for f in bin/AotProbe.dll lib/libkotlinhello.so shared/res/AotProbe.png tizen-manifest.xml; do
+            unzip -l AotProbe.tpk | grep -q " $f$" || { echo "::error::$f is missing"; exit 1; }
           done
+          [ "$(unzip -l AotProbe.tpk | grep -c '\.dll$')" = 1 ] || { echo "::error::it must ship no other assembly"; exit 1; }
       - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "so-${{ matrix.app }}-${{ matrix.dotnet }}", path: out/armel/*.so }
+        with: { name: AotProbe.tpk, path: samples/AotProbe/AotProbe.tpk }
+
+  # Everything but the screen and the load, on Tizen 9.0's own .NET, and every method compiled against its TizenFX.
+  tpk-tizen9:
+    needs: [tpk, qemu]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: AotProbe.tpk }
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          mkdir /tmp/app && unzip -q AotProbe.tpk -d /tmp/app
+          chmod +x qemu-arm; export QEMU=$PWD/qemu-arm
+          set -o pipefail
+          timeout 200 tools/tizen9-armel/run.sh /tmp/tizen9 /tmp/app/bin/AotProbe.dll --console /tmp/app/lib/libkotlinhello.so 0 | tee report.txt
+          grep -q 'inside .NET 6\.0\.9' report.txt
+          grep -q ' 0 do not$' report.txt
+
+  # Whether Apps2Samsung takes it, with its Tizen certificate, which needs no account.
+  tpk-sign:
+    needs: tpk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env: { VERSION: 3.3.1 }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: AotProbe.tpk }
+      - run: |
+          curl -sSfL "https://github.com/Apps2Samsung/Apps2Samsung/releases/download/v$VERSION/Apps2Samsung.Cli-v$VERSION-linux-x64.tar.gz" | tar xz
+          cli=$(find . -name apps2samsung-cli -type f | head -1)
+          "$cli" sign AotProbe.tpk -o signed.tpk --tizen-cert public --yes
+          unzip -p signed.tpk author-signature.xml | grep -q libkotlinhello.so
+          unzip -p signed.tpk signature1.xml | grep -q libkotlinhello.so
+
+  tpk-publish:
+    needs: [tpk-tizen9, tpk-sign]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: AotProbe.tpk }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view ci-clr-aot-probe -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-clr-aot-probe -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "AOT Probe" --notes "Rolling build of samples/AotProbe on the branch clr/aot: Kotlin compiled by DotKt and NativeAOT inside a Samsung TV's own .NET. Install it like the TV Probe (docs/tv-probe.md on the branch clr/probe)."
+          gh release upload ci-clr-aot-probe -R "$GITHUB_REPOSITORY" AotProbe.tpk --clobber
