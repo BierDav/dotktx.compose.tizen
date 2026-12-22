@@ -258,8 +258,8 @@ jobs:
             hello) net /app/HelloAot.Harness.dll /app/$LIB --boundary --no-stress ;;
           esac
 
-  # Garbage collections under load, in Tizen's .NET 6.0.9 alone (the control) and in both runtimes at once. Recorded, not
-  # required: stock qemu aborts in the control too. CoreCLR 6 returns from its thread suspension signal with bit 0
+  # Garbage collections under load, in Tizen's .NET 6.0.9 alone (the control) and in both runtimes at once. Not
+  # required with stock qemu, which aborts in the control too. CoreCLR 6 returns from its thread suspension signal with bit 0
   # (Thumb) set in the saved PC. An ARM CPU ignores that bit on the return; qemu keeps it and then asserts. The qemu of
   # the job above clears it. samples/AotProbe runs the same load on a TV.
   stress:
@@ -286,7 +286,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: qemu-arm }
       - name: Load
-        continue-on-error: true
+        continue-on-error: ${{ matrix.qemu == 'stock' }}
         run: |
           mkdir run && tar -xzf rootfs-run.tar.gz -C run
           mkdir -p run/app run/proc run/dev run/tmp && cp so/so-kotlin-11.0.1/*.so so/so-scene-11.0.1/*.so out/probes-jit.txt out/harness/HelloAot.Harness.dll out/scene-lib-test/*.dll run/app/
