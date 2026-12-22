@@ -9,7 +9,7 @@
     <DotKtXAtomicFUVersion>[0.9.22-bierdav.5]</DotKtXAtomicFUVersion>
     <DotKtXCoroutinesVersion>[0.9.20-bierdav.5]</DotKtXCoroutinesVersion>
     <ComposeVersion Condition="'$(ComposeVersion)' == ''">0.2.0-bierdav.91</ComposeVersion>
-    <CoilVersion Condition="'$(CoilVersion)' == ''">0.1.0-bierdav.22</CoilVersion>
+    <CoilVersion Condition="'$(CoilVersion)' == ''">0.1.0-bierdav.23</CoilVersion>
     <!-- Minimums, so an app can bring newer ones. Compose UI's text is in packages only. -->
     <DotKtXComposeUiVersion>$(ComposeVersion)</DotKtXComposeUiVersion>
     <DotKtXComposeRuntimeVersion>0.1.7-bierdav.5</DotKtXComposeRuntimeVersion>
