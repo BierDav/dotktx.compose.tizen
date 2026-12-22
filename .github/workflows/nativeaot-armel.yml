@@ -1,6 +1,6 @@
 name: nativeaot-armel
 
-# Kotlin (DotKt) as a NativeAOT shared library for 32-bit soft-float ARM (Tizen TVs). See docs/nativeaot-armel.md.
+# Kotlin (DotKt) as a NativeAOT shared library for 32-bit soft-float ARM (Tizen TVs). See docs/clr-notes.md.
 #  rootfs    Tizen 9 root file systems from Samsung's public packages: one to build against, one to run in
 #  native    the native half of the NativeAOT runtime pack, cross-built for armel (nobody publishes it)
 #  kotlin    HelloKotlin with DotKt, its JIT run, and the .NET 6 harness
@@ -163,9 +163,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ matrix.tfm == 'net11.0' && '11.0.x' || '10.0.x' }}
+      # A static qemu registered with binfmt_misc, so it also works inside the chroot.
+      - uses: docker/setup-qemu-action@v3
+        with: { platforms: arm }
       - name: Tools
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq lld llvm clang qemu-user-static binfmt-support
+          sudo apt-get update -q && sudo apt-get install -yq lld llvm clang
           for d in build run; do mkdir $d && tar -xzf rootfs-$d.tar.gz -C $d; done
           for f in pack/*.a pack/*.o; do
             ! readelf -A "$f" 2>/dev/null | grep -q 'Tag_ABI_VFP_args: VFP registers' || { echo "HARD-FLOAT: $f"; exit 1; }
