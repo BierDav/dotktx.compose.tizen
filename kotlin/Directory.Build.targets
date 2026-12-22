@@ -1,0 +1,6 @@
+<Project>
+  <!-- Exact, so that packages built with different DotKts fail on restore and not at run time. -->
+  <ItemGroup Condition="'$(DotKtVersion)' != ''">
+    <PackageReference Update="DotKt.Stdlib" Version="[$(DotKtVersion)]" />
+  </ItemGroup>
+</Project>
