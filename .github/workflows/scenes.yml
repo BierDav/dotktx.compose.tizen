@@ -45,7 +45,9 @@ jobs:
       - run: |
           s=${{ matrix.scene }}
           dotnet build kotlin/${s}Scene -c Release -o out/$s
-          dotnet run --project samples/kotlin-hello/AotRoots -- out/$s out/$s.rd.xml | tail -3
+          # Our own assemblies by name, for their enums; not the libraries (AotRoots' README).
+          own=$(cd out/$s && ls SceneApi.dll *Scene.dll | sed 's/\.dll$//')
+          dotnet run --project samples/kotlin-hello/AotRoots -- out/$s out/$s.rd.xml $own | tail -3
           grep -o 'tvscene[^ ]*' out/$s.rd.xml | sort | uniq -c | head
           # What the scene has built in.
           mkdir -p out/resources/$s; cp kotlin/SkiaScene/resources/* out/resources/$s/
