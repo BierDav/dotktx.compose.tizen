@@ -42,6 +42,14 @@ var parts = new Dictionary<string, Action<Session>>
         t.Do(PlayerCommandType.Seek, 90_000);
         t.Check("is buffering at the target while it seeks", t.Last is { PositionMs: 90_000, Buffering: true } && t.Last.SeekId < t.CommandId);
         t.Expect("seeks", s => s is { PositionMs: 90_000, Buffering: false } && s.SeekId == t.CommandId);
+        t.Backends[0].SeekDelay = TimeSpan.FromMilliseconds(300);
+        for (var i = 0; i < 3; i++)
+        {
+            t.Do(PlayerCommandType.Seek, 70_000);
+            Thread.Sleep(40);
+        }
+        t.Expect("seeks there once, however often it is asked", s => s is { PositionMs: 70_000, Buffering: false } && s.SeekId == t.CommandId);
+        t.Check("one seek", t.Backends[0].Calls.Count(c => c == "seek 70000") == 1);
     },
     ["several streams"] = t =>
     {

@@ -25,6 +25,7 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
     private volatile int _selectedSubtitle = -1;
     private float _rate = 1f;
     private int _duration;
+    private GrowingPlaylist? _growing;
 
     /// <param name="display">Where the video plane shows; <see cref="ForWindow"/> builds it for a NUI window.</param>
     public TizenMediaBackend(Display display)
@@ -70,6 +71,13 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
             var prepared = _player.PrepareAsync(_closing.Token);
             await (await Task.WhenAny(prepared, _prepareFailed.Task).ConfigureAwait(false)).ConfigureAwait(false);
             _duration = _player.StreamInfo.GetDuration();
+            if (_duration <= 0)
+            {
+                var growing = new GrowingPlaylist(uri, headers);
+                await growing.StartAsync().ConfigureAwait(false);
+                _growing = growing;
+                if (_disposed) growing.Dispose();
+            }
             ReadVideoSize();
             AudioTracks = Tracks(_player.AudioTrackInfo);
             SubtitleTracks = Tracks(_player.SubtitleTrackInfo);
@@ -100,7 +108,7 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
     private static MediaErrorKind Kind(Exception e) => e switch
     {
         CodecNotSupportedException => MediaErrorKind.Codec,
-        FileNotFoundException or Tizen.Multimedia.FileFormatException or ArgumentException => MediaErrorKind.Source,
+        FileNotFoundException or global::Tizen.Multimedia.FileFormatException or ArgumentException => MediaErrorKind.Source,
         InvalidOperationException when e.Message.Contains("ConnectionFailed") => MediaErrorKind.Network,
         _ => MediaErrorKind.Unknown,
     };
@@ -118,11 +126,11 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
     public Task SeekAsync(long positionMs) => _player.SetPlayPositionAsync((int)Math.Min(positionMs, int.MaxValue), accurate: true);
 
     public long PositionMs => _player.GetPlayPosition();
-    public long DurationMs => _duration;
 
-    // TizenFX says neither whether a stream is live nor where it can seek (docs/player.md).
-    public bool IsLive => _prepared && _duration <= 0;
-    public MediaRange Seekable => default;
+    // TizenFX says neither whether a stream is live nor where it can seek, so its playlist has to (docs/player.md).
+    public long DurationMs => _duration > 0 ? _duration : _growing is { Ended: true } whole ? whole.EndMs : 0;
+    public bool IsLive => _prepared && DurationMs <= 0;
+    public MediaRange Seekable => new(0, _growing?.EndMs ?? 0);
 
     /// <summary>The player tells percent only, so this is coarse: 1 % of a film is over a minute.</summary>
     public MediaRange Buffered
@@ -212,6 +220,7 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
     public void Dispose()
     {
         _disposed = true;
+        _growing?.Dispose();
         try
         {
             if (_player.State == PlayerState.Preparing) _closing.Cancel();
