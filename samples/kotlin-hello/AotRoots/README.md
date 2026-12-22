@@ -19,10 +19,10 @@ Reference types share one instantiation. Every value type needs its own: the too
   argument, such as `List<Color>`, and two value types together only as they occur, such as `Map<Int, Color>`.
   And they only get what one of their calls can ask for: it says which type arguments are constant, which are the caller's
   own, and which come from an object's type.
-- `my.app.Color, MyApp` adds one type everywhere, about 50 KB. Use it when an exception still names the type.
+- `my.app.Color, MyApp` adds one type everywhere, up to 50 KB. Use it when an exception still names the type.
 
 Name the assemblies of your app, not the libraries. In a Material3 test program (19 MB on macOS arm64), naming the program and
-Material3 added 0.6 MB, naming all Compose assemblies 4.2 MB.
+Material3 added 0.3 MB, naming all Compose assemblies 2.2 MB.
 
 Not covered: a call that takes different value types from several star-projected arguments, such as `f(map, list)` with a
 `Map<*, *>` and a `List<*>`.
