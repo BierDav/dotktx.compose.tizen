@@ -19,13 +19,13 @@ internal sealed class ProbeApp : NUIApplication
 {
     private const string Tag = "TVPROBE";
     private const int Rows = 20;
-    private const string GlCheck = "GLView";
+    private const string GlCheck = "GLView", SkiaOnGpu = "Skia on the GPU";
 
     private static readonly string[] FirstPage =
     {
-        ".NET", "Runtime ID", "Kernel", "Tizen platform", "glibc", "/lib/ld-linux.so.3", "/lib/ld-linux-armhf.so.3", "This process",
+        ".NET", "Runtime ID", "Tizen platform", "glibc", "/lib/ld-linux.so.3", "/lib/ld-linux-armhf.so.3", "This process",
         "CPU", "CPU features", "Memory", "Our .so loads", "Float arguments", "Callbacks from native", "Hard-float .so",
-        "Executable memory", "OpenGL ES", "GL version", "EGL", "GLView speed",
+        "Executable memory", "Skia (libskiko.so)", "OpenGL ES", "GL version", "GLView speed", SkiaOnGpu,
     };
 
     private const string InFull = "Long results in full";
@@ -41,7 +41,7 @@ internal sealed class ProbeApp : NUIApplication
     private Timer? _timer;
     private GlProbe? _gl;
     private DateTime _glStarted;
-    private bool _es2Tried, _backDown;
+    private bool _es2Tried, _backDown, _finished;
     private int _page;
     private string _shown = "";
 
@@ -61,6 +61,8 @@ internal sealed class ProbeApp : NUIApplication
         _checks.Enqueue(() => StartGl(GLESVersion.Version30));
         foreach (var check in NativeChecks.All(_report, libDir)) _checks.Enqueue(check);
         foreach (var check in NativeChecks.Details(_report, libDir)) _checks.Enqueue(check);
+        // Last: a crash in the GPU driver can't be caught, and by now everything else is on the screen and in dlog.
+        _checks.Enqueue(StartSkiaOnGpu);
 
         _timer = new Timer(100);
         _timer.Tick += OnTick;
@@ -80,11 +82,17 @@ internal sealed class ProbeApp : NUIApplication
             // GL starts on another thread: the note about it stays until it has drawn, and no other risky check
             // runs meanwhile.
             if (_gl is { Ready: false }) WaitForGl();
+            else if (_gl is { Busy: true }) WaitForSkia();
             else if (_checks.Count > 0)
             {
                 _report.EndRisky();
                 _checks.Dequeue()();
-                if (_checks.Count == 0) _report.Finished();
+            }
+            else if (!_finished)
+            {
+                _finished = true;
+                _report.EndRisky();
+                _report.Finished();
             }
             Show();
         }
@@ -139,6 +147,23 @@ internal sealed class ProbeApp : NUIApplication
         _es2Tried = true;
         _report.Set("GLView 3.0", "never drew within 6 s; trying GLES 2.0", Verdict.Bad);
         StartGl(GLESVersion.Version20);
+    }
+
+    private void StartSkiaOnGpu()
+    {
+        if (_report.Crashed(SkiaOnGpu)) _report.Set(SkiaOnGpu, "CRASHED the app last time, skipped now", Verdict.Bad);
+        else if (_gl == null || !Skia.Loaded) _report.Set(SkiaOnGpu, _gl == null ? "not tried: no GLView" : "not tried: Skia did not load", Verdict.Bad);
+        else
+        {
+            _report.BeginRisky(SkiaOnGpu);
+            _gl.RunInFrame(SkiaOnGpu, gl => gl.DrawWithSkia());
+            _glStarted = DateTime.UtcNow;
+        }
+    }
+
+    private void WaitForSkia()
+    {
+        if (DateTime.UtcNow - _glStarted > TimeSpan.FromSeconds(15)) _report.Set(SkiaOnGpu, "no answer after 15 s", Verdict.Bad);
     }
 
     // ---- remote ----
@@ -227,13 +252,13 @@ internal sealed class ProbeApp : NUIApplication
     {
         var lines = _report.Lines;
         // Only what changed is worth laying out again.
-        var state = $"{_page}|{_checks.Count}|{string.Join("|", _keys)}|{string.Join("|", lines.Select(l => l.Value))}";
+        var state = $"{_page}|{_finished}|{string.Join("|", _keys)}|{string.Join("|", lines.Select(l => l.Value))}";
         if (state == _shown) return;
         _shown = state;
 
         var pages = 2 + LongTexts.Length;
-        var running = _checks.Count > 0 || _gl is { Ready: false } ? "still checking" : "done";
-        _title.Text = $"TV Probe 1.0   page {_page + 1} of {pages}   ({running})   Left/Right: page   Back: leave";
+        var running = _finished ? "done" : "still checking";
+        _title.Text = $"TV Probe 1.1   page {_page + 1} of {pages}   ({running})   Left/Right: page   Back: leave";
         _footer.Text = "Keys: " + (_keys.Count == 0 ? "press any key of the remote" : string.Join("  ", _keys));
 
         var rows = _page switch

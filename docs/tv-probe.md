@@ -46,7 +46,7 @@ tizen run -p org.bierdav.tvprobe -t <device name>
 ## Read the results
 
 - **Left** and **Right** turn the page: results, details, long results in full, GL extensions, EGL extensions. The
-  title says *done* when all checks have run, after about ten seconds.
+  title says *done* when all checks have run, after about fifteen seconds.
 - The bottom line names every key pressed, with its code. Try play/pause, the channel and colour keys, and the 123 key.
 - **Back** leaves the app.
 - Everything also goes to dlog with the tag `TVPROBE` (`sdb dlog TVPROBE:I '*:S'`), if the TV allows reading it.
@@ -65,6 +65,8 @@ What the results decide:
 | Our .so loads, Callbacks, Float arguments | whether a NativeAOT library can work at all |
 | Executable memory | whether libraries that generate code (a JIT) can work; NativeAOT needs little or none |
 | Largest free range, Memory | how large a second .NET heap may be |
+| Skia (libskiko.so), Skia on the GPU | whether the Skia build of BierDav/skiko loads on the TV, and draws with its GPU |
+| Kernel helper page | whether old ARM code that calls fixed kernel addresses can work |
 | OpenGL ES, GLView surface, GLView speed | what Skia gets to draw with, and how fast an empty frame is |
 | Remote keys and the bottom line | which keys arrive, and under which names |
 
@@ -82,12 +84,13 @@ What the results decide:
 ## Run it without a TV
 
 `tools/tizen9-armel` unpacks Tizen 9.0's public armel .NET and TizenFX and runs an assembly on them under QEMU. CI does
-this with the TPK's own files: the checks that need no screen, then compiling every method, which finds TizenFX members
-that Tizen 9.0 does not have.
+this with the TPK's own files: the checks that need no screen, the GL ones on Mesa's software renderer, then compiling
+every method, which finds TizenFX members that Tizen 9.0 does not have.
 
 ```bash
 tools/tizen9-armel/fetch.sh /tmp/tizen9
-tools/tizen9-armel/run.sh /tmp/tizen9 <unpacked tpk>/bin/TvProbe.dll --console <unpacked tpk>/lib
+tools/tizen9-armel/run.sh /tmp/tizen9 <unpacked tpk>/bin/TvProbe.dll --console <unpacked tpk>/lib --gl
 ```
 
-Found that way: a hard-float library does not load on Tizen 9.0's armel glibc (`internal error`).
+Found that way: a hard-float library does not load on Tizen 9.0's armel glibc (`internal error`), and the soft-float
+libskiko.so draws correctly there, in memory and through GLES 3.1.
