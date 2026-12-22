@@ -1,0 +1,109 @@
+name: nativeaot-armel-pack
+
+# Cross-builds the only parts of the .NET NativeAOT runtime pack that differ between linux-arm (hard-float,
+# on nuget.org) and linux-armel (soft-float calling convention, Tizen TVs, not published by anyone): the
+# native static libraries. The managed assemblies come from the linux-arm pack, the compiler from the
+# linux-x64 ILCompiler pack (its `--targetarch:armel` works as shipped). See docs/nativeaot-armel.md.
+#
+# Two independent halves run side by side: the runtime (clr.nativeaotruntime) and the System.*.Native shims
+# (libs.native). `pack` merges them and publishes release ci-nativeaot-armel.
+
+on:
+  push:
+    branches: [clr/aot]
+    paths: [".github/workflows/nativeaot-armel-pack.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  RUNTIME_TAG: v10.0.16
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { half: runtime, subset: clr.nativeaotruntime }
+          - { half: libs, subset: libs.native }
+    container:
+      # The image dotnet/runtime's own tizen_armel CI leg uses (eng/pipelines/common/templates/pipeline-with-resources.yml).
+      image: mcr.microsoft.com/dotnet-buildtools/prereqs:ubuntu-22.04-cross-armel-tizen@sha256:dd66d2f9df1d39ceffe0267bb67e0999719591152dbaf349258e52b4bf2c55eb
+      env:
+        ROOTFS_DIR: /crossrootfs/armel
+    steps:
+      - name: Rootfs facts
+        run: |
+          cat $ROOTFS_DIR/etc/tizen-release $ROOTFS_DIR/etc/os-release || true
+          ls $ROOTFS_DIR/lib/libc.so.6 $ROOTFS_DIR/lib/libc-*.so $ROOTFS_DIR/lib/ld-linux* || true
+          strings $ROOTFS_DIR/lib/libc.so.6 | grep -E '^GLIBC_2|GNU C Library' | sort -V | tail -4 || true
+          clang --version || ls /usr/bin/clang* ; cmake --version | head -1; ld.lld --version || true
+      - name: Get dotnet/runtime
+        run: |
+          git clone -q --depth 1 --branch $RUNTIME_TAG https://github.com/dotnet/runtime.git /runtime
+          cd /runtime
+          # armel is missing from the list of NativeAOT architectures; without it the subsets are empty.
+          sed -i "s/'\$(TargetArchitecture)' == 'arm64' or '\$(TargetArchitecture)' == 'arm' or/'\$(TargetArchitecture)' == 'arm64' or '\$(TargetArchitecture)' == 'arm' or '\$(TargetArchitecture)' == 'armel' or/" eng/Subsets.props
+          git diff --stat; git diff | cat
+          test -n "$(git diff)"
+      - name: Build ${{ matrix.subset }}
+        run: |
+          cd /runtime
+          ./build.sh -ci -arch armel -os linux -cross -c Release -s ${{ matrix.subset }}
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p $GITHUB_WORKSPACE/out
+          cd /runtime
+          find artifacts/bin -name '*.a' -o -name '*.o' -o -name 'libSystem*.so' | head -100
+          D=artifacts/bin/coreclr/linux.armel.Release/aotsdk; [ -d $D ] && cp $D/*.a $D/*.o $GITHUB_WORKSPACE/out/ || true
+          for D in artifacts/bin/native/*armel*; do [ -d $D ] && cp $D/*.a $GITHUB_WORKSPACE/out/ || true; done
+          ls -la $GITHUB_WORKSPACE/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: armel-${{ matrix.half }}
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs-${{ matrix.half }}
+          path: /runtime/artifacts/log
+
+  pack:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: armel-*
+          merge-multiple: true
+          path: pack
+      - name: Check the calling convention and compare with the linux-arm pack
+        run: |
+          P=microsoft.netcore.app.runtime.nativeaot.linux-arm; V=${RUNTIME_TAG#v}
+          mkdir -p ref && curl -sSfL https://api.nuget.org/v3-flatcontainer/$P/$V/$P.$V.nupkg -o ref.zip && unzip -qo ref.zip -d ref
+          (cd ref/runtimes/linux-arm/native && ls *.a *.o) | sort > want.txt
+          (cd pack && ls *.a *.o) | sort > have.txt
+          echo "missing compared with linux-arm:"; comm -23 want.txt have.txt
+          echo "extra:"; comm -13 want.txt have.txt
+          bad=0
+          for f in pack/*.a pack/*.o; do
+            if readelf -A "$f" 2>/dev/null | grep -q 'Tag_ABI_VFP_args: VFP registers'; then echo "HARD-FLOAT: $f"; bad=1; fi
+          done
+          test "$bad" = 0
+          for f in libRuntime.WorkstationGC.a libbootstrapperdll.o libSystem.Native.a libaotminipal.a; do test -f pack/$f; done
+          tar czf nativeaot-linux-armel-$V.tar.gz -C pack .
+          ls -la nativeaot-linux-armel-$V.tar.gz
+      - name: Publish release ci-nativeaot-armel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ci-nativeaot-armel -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-nativeaot-armel -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "ci-nativeaot-armel" --notes "Native static libraries of the .NET NativeAOT runtime cross-built for linux-armel (Tizen, soft-float ABI). Overlay for the linux-arm runtime pack, see docs/nativeaot-armel.md."
+          gh release upload ci-nativeaot-armel -R "$GITHUB_REPOSITORY" --clobber nativeaot-linux-armel-*.tar.gz

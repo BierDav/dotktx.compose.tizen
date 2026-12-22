@@ -7,7 +7,7 @@
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="DotKtX.AndroidX.Compose.Runtime" Version="[0.1.4]" />
-    <PackageReference Include="DotKtX.Coroutines" Version="[0.9.16]" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Runtime" Version="[0.1.6]" />
+    <PackageReference Include="DotKtX.Coroutines" Version="[0.9.19]" />
   </ItemGroup>
 </Project>
