@@ -153,7 +153,7 @@ jobs:
           dotnet publish kotlin/SceneLib -c Release -r linux-x64 -p:KotlinDir=$PWD/out/scene -p:KotlinRoots=$PWD/out/scene-roots.rd.xml -o out/x64-scene 2>&1 | grep -v 'warning IL'
           ls -la out/x64-scene
           export DOTNET_ROLL_FORWARD=LatestPatch
-          dotnet out/scene-abi-test/SceneAbiTest.dll $PWD/out/x64-scene/libtvscene.so
+          dotnet out/scene-abi-test/SceneAbiTest.dll $PWD/out/x64-scene/libtvscene.so 3
           dotnet out/scene-lib-test/SceneLibTest.dll $PWD/out/x64-scene/libtvscene.so
       - uses: actions/upload-artifact@v4
         if: always()
@@ -256,7 +256,7 @@ jobs:
         run: |
           net() { sudo timeout 200 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET "$@"; }
           case ${{ matrix.app }} in
-            scene) net /app/SceneAbiTest.dll /app/$LIB; net /app/SceneLibTest.dll /app/$LIB --no-stress ;;
+            scene) net /app/SceneAbiTest.dll /app/$LIB 3; net /app/SceneLibTest.dll /app/$LIB --no-stress ;;
             kotlin) net /app/HelloAot.Harness.dll /app/$LIB /app/probes-jit.txt --no-stress ;;
             hello) net /app/HelloAot.Harness.dll /app/$LIB --boundary --no-stress ;;
           esac
