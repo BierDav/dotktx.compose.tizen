@@ -14,8 +14,6 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <SceneFactory Condition="'$(SceneFactory)' == ''">tvscene.demo.DemoSceneKt.createDemoScene</SceneFactory>
-    <!-- After ../CountSkiaObjects: logs Skia's live objects when the scene gets the Info key and after its dispose. -->
-    <DefineConstants Condition="'$(CountSkiaObjects)' == 'true'">$(DefineConstants);COUNT_SKIA_OBJECTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/TvScene/NativeSceneAbi.cs" />

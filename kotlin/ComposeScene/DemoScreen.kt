@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +35,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -45,8 +45,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -59,21 +57,20 @@ import androidx.compose.ui.window.Dialog
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
-import kotlin.math.roundToInt
+import dev.nucleusframework.mediaplayer.InitialPlayerState
+import dev.nucleusframework.mediaplayer.createVideoPlayerState
 import tvscene.SceneEnvironment
-import tvscene.SceneHost
 import tvscene.TvScene
 import tvscene.skia.SkiaTvScene
 
-private const val VIDEO_RECT = 1
-private const val VIDEO_HIDDEN = 2
+private const val VIDEO_URL = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_adv_example_hevc/master.m3u8"
 
 /** What ../SceneLib calls (its SceneFactory property). */
 fun createComposeScene(environment: SceneEnvironment): TvScene = SkiaTvScene(environment) { demoContent(it) }
 
 fun demoContent(environment: SceneEnvironment): ComposeContent {
     val font = FontFamily(Font("NotoSans-Medium", environment.resources.read("NotoSans-Medium-Latin.ttf")))
-    return ComposeContent(environment) { DemoScreen(environment.host, font) }
+    return ComposeContent(environment) { DemoScreen(font) }
 }
 
 private val LocalFont = staticCompositionLocalOf<FontFamily> { throw IllegalStateException("no font") }
@@ -82,14 +79,14 @@ private val BOX = Color(0xFF404860)
 
 /**
  * Six boxes that the arrows move between and OK activates, a panel and a dialog that Back closes, an animation, and a
- * hole for the video. ../ComposeSceneTest knows where everything is.
+ * video. ../ComposeSceneTest knows where everything is.
  */
 @Composable
-fun DemoScreen(host: SceneHost, font: FontFamily) {
+fun DemoScreen(font: FontFamily) {
     CompositionLocalProvider(LocalFont provides font) {
         var count by remember { mutableStateOf(0) }
         var animated by remember { mutableStateOf(false) }
-        var video by remember { mutableStateOf(true) }
+        var video by remember { mutableStateOf(false) }
         var panel by remember { mutableStateOf(false) }
         var dialog by remember { mutableStateOf(false) }
         val background = remember { Brush.verticalGradient(listOf(Color(0xFF0D1226), Color(0xFF331A59))) }
@@ -100,7 +97,7 @@ fun DemoScreen(host: SceneHost, font: FontFamily) {
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     FocusBox("Count $count", COUNT_COLORS[count % COUNT_COLORS.size], focusFirst = true) { count++ }
                     FocusBox(if (animated) "Stop" else "Animate") { animated = !animated }
-                    FocusBox(if (video) "Hide video" else "Show video") { video = !video }
+                    FocusBox(if (video) "Stop video" else "Play video") { video = !video }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     FocusBox("Panel", refocusAfter = panel) { panel = true }
@@ -108,7 +105,7 @@ fun DemoScreen(host: SceneHost, font: FontFamily) {
                     FocusBox("Nothing") {}
                 }
             }
-            if (video) VideoHole(host, Modifier.offset(740.dp, 100.dp).size(172.dp, 97.dp))
+            if (video) Video(Modifier.offset(740.dp, 100.dp))
             Box(Modifier.offset(48.dp, 340.dp)) { if (animated) MovingDot() }
             if (panel) Panel(Modifier.offset(240.dp, 60.dp)) { panel = false }
             if (dialog) Dialog(onDismissRequest = { dialog = false }) {
@@ -202,16 +199,26 @@ private fun MovingDot() {
     })
 }
 
-/** The video plane lies under the scene and shows where the scene is transparent. */
+/** Nucleus's player, as Quay uses it, on the TV's own. */
 @Composable
-private fun VideoHole(host: SceneHost, modifier: Modifier) {
-    DisposableEffect(host) { onDispose { host.videoRect(VIDEO_HIDDEN, 0, 0, 0, 0) } }
-    Box(
-        modifier
-            .onGloballyPositioned {
-                val place = it.positionInRoot()
-                host.videoRect(VIDEO_RECT, place.x.roundToInt(), place.y.roundToInt(), it.size.width, it.size.height)
+private fun Video(modifier: Modifier) {
+    val player = remember { createVideoPlayerState() }
+    DisposableEffect(player) {
+        player.openUri(VIDEO_URL, InitialPlayerState.PLAY)
+        onDispose { player.dispose() }
+    }
+    val status by remember {
+        derivedStateOf {
+            val error = player.error
+            when {
+                error != null -> "Error: $error"
+                player.isLoading || !player.hasMedia -> "Loading"
+                else -> "Playing: ${player.playback.positionMs / 1000L} s"
             }
-            .drawBehind { drawRect(Color.Transparent, blendMode = BlendMode.Clear) },
-    )
+        }
+    }
+    Column(modifier) {
+        VideoArea(Modifier.size(172.dp, 97.dp))
+        Label(status, 16.sp, Modifier.padding(top = 12.dp))
+    }
 }

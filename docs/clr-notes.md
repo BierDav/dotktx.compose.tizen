@@ -109,21 +109,35 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 
 ## Skia from Kotlin (kotlin/SkiaScene, samples/SkiaScene)
 
-- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.79) and `libskiko-linux-armel.so` match: all 965 imported functions are
+- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81) and `libskiko-linux-armel.so` match: all 965 imported functions are
   exported, and both come from the same skiko sources (Skia m159), although the versions in their names differ. Their
-  releases only keep the newest build, so CI takes both from our own release `ci-clr-skia-deps`.
+  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-compose-deps`.
 - `DirectPInvoke` for `skiko` plus linking against `libskiko.so` makes a missing function a build error. `libtvscene.so` finds
   the library beside itself (RUNPATH `$ORIGIN`).
 - `org_jetbrains_skiko_clr_GLInterface_makeAssembled` takes the host's `tvs_get_proc_address` as it is. skiko's Kotlin API has
   no function for it, hence the two imports at the end of `SkiaTvScene.kt`.
-- skiko's CLR port has no finalizers: an object that nobody closes leaks. A Kotlin subclass of `SafeHandle` is released by the
-  garbage collector, also under NativeAOT (1010 of 1010 in a test on macOS), so the port could have them.
+- An object that nobody closes is freed after a garbage collection (since build 81). It may hold a texture, so it waits in
+  `NativeReleaseQueue` for the thread with the GL context: `SkiaTvScene` attaches, drains before each frame, and detaches.
 - After foreign GL calls Skia needs `resetGLAll()`, in practice before each frame. If the GL context is gone at dispose,
   `abandon()` must come before anything is closed.
-- `CountSkiaObjects=true` in kotlin/SceneLib counts Skia's objects by kind (kotlin/CountSkiaObjects rewrites skiko's empty
-  `Stats`). The native heap alone is too coarse to show a few leaked objects.
+- The Info key logs how many of Skia's objects are alive (`NativeReleaseQueue.liveCount`). The native heap alone is too coarse
+  to show a few leaked objects.
 - Do not measure the native heap on llvmpipe without a swap or `glFinish` per frame. It queues frames and keeps hundreds of MB
   for them, which looks like a leak in Skia.
 - Text needs `Font.isSubpixel = true` and `FontHinting.NONE`; otherwise Linux spaces the letters unevenly.
 - Costs of the demo scene: `libtvscene.so` 3.4 MB and `libskiko.so` 18.1 MB on armel; 1.4 to 2.5 KB allocated per frame by the
   library, nothing by the host's .NET. All of it is measured on x86-64 or QEMU, not on a TV.
+
+## A Compose UI (kotlin/ComposeScene, samples/ComposeScene)
+
+- `ComposeContent` runs any `@Composable` on the GL thread: the frame call recomposes, lays out, and draws only if the scene
+  has a draw pending. `Dispatchers.Main` is a queue that the frame call empties. It has to be installed for each scene anew:
+  after a loss of the GL context the thread may be another one, and `ClrComposeHost` only installs it once.
+- Do not ask `ClrComposeHost.needsFrame()` in every frame call: it allocates 3.3 KB each time, for the reason below. The
+  `onInvalidate` callback says the same for free.
+- DotKt 0.9.41: `isEmpty()`, `isNotEmpty()`, `lastIndex` and `indices` of a `List` look through the object's interfaces by
+  reflection, 3 to 11 µs and 1 KB per call on a Mac. `size` is fast. Compose's `fastForEach` uses them, so about half of the
+  100 KB that a drawn frame allocates comes from there.
+- Keys: the UI gets every key first. What it leaves of the arrows moves the focus. Back that it leaves goes to
+  `navigationevent` when released, which is what `NavigationBackHandler` and dialogs listen to, and otherwise to the host.
+- A panel that takes the focus must give it back itself when it closes; a `Dialog` does that by itself.

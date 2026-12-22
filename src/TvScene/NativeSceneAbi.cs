@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace DotKtX.Compose.Tizen.Host;
 
 /// <summary>native/include/tvscene.h in C#, member for member. The header has the documentation and the rules.</summary>
-internal static unsafe class NativeSceneAbi
+internal static unsafe partial class NativeSceneAbi
 {
     public const uint Version = 2;
 
@@ -136,6 +136,7 @@ internal static unsafe class NativeSceneAbi
         public int ErrorKind;
     }
 
+#if !SCENE_IN_PROCESS // kotlin/ComposeSceneTest calls the scene without a library
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern uint tvs_abi_version();
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_init(InitParams* p, IntPtr* scene);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_resize(IntPtr scene, ResizeParams* p);
@@ -143,6 +144,7 @@ internal static unsafe class NativeSceneAbi
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_key_event_received(IntPtr scene, KeyEvent* e);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_player_state_changed(IntPtr scene, PlayerState* s);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern void tvs_dispose(IntPtr scene);
+#endif
 
     /// <summary>The sizes the header asserts, on 32 and 64 bits.</summary>
     public static void CheckLayout()

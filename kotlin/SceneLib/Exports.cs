@@ -76,14 +76,7 @@ static unsafe class Exports
     public static int KeyEventReceived(IntPtr scene, Abi.KeyEvent* e)
     {
         if (Find(scene) is not { } s || e == null || e->StructSize < sizeof(Abi.KeyEvent)) return BadArgument;
-        try
-        {
-            var used = s.Kotlin.key(new SceneKey(e->Key, e->Action, e->IsRepeat != 0, e->TimeMillis, Text(e->PlatformName)));
-#if COUNT_SKIA_OBJECTS
-            if (e->Key == 33 && e->Action == 0) s.Host.log(1, "skia objects: " + LiveObjects.Report());
-#endif
-            return used ? 1 : 0;
-        }
+        try { return s.Kotlin.key(new SceneKey(e->Key, e->Action, e->IsRepeat != 0, e->TimeMillis, Text(e->PlatformName))) ? 1 : 0; }
         catch (Exception x) { return s.Host.Fail("tvs_key_event_received", x); }
     }
 
@@ -108,9 +101,6 @@ static unsafe class Exports
         if (Find(scene) is not { } s) return;
         try { s.Kotlin.dispose(); }
         catch (Exception e) { s.Host.Fail("tvs_dispose", e); }
-#if COUNT_SKIA_OBJECTS
-        s.Host.log(1, "skia objects: " + LiveObjects.Report());
-#endif
         s.Host.Close();
         GCHandle.FromIntPtr(scene).Free();
     }

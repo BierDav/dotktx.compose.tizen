@@ -40,7 +40,7 @@ fun createSkiaScene(environment: SceneEnvironment): TvScene = SkiaTvScene(enviro
  * One of everything the TV must be able to draw: gradients, shapes, a path, a PNG, a WebP, text in a bundled font, and a
  * hole for the video. Positions are in dp on a screen 960 dp wide; ../SkiaSceneTest checks their pixels.
  *
- * skiko's objects are only freed by close() here (its CLR port has no finalizer), so everything goes through [own].
+ * skiko's objects are freed after a garbage collection, but that can take long, so everything goes through [own] and is closed.
  *
  *   Enter  the video's rectangle on and off        Info  logs what a frame costs
  */
