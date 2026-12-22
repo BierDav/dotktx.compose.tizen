@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.IO;
 using System.Runtime.InteropServices;
 
 namespace AotProbe;
@@ -47,36 +46,4 @@ internal static class Checks
 
     public static (string, bool) NullInLibrary() => Lib.hello_null_deref() == 1 ? ("caught", true) : ("NOT caught", false);
     public static (string, bool) NullHere() => Stress.HostNullDeref() ? ("caught", true) : ("NOT caught", false);
-}
-
-/// <summary>
-/// One line on disk that says what is running. A crash can't be caught, but the line is still there at the next start.
-/// </summary>
-internal sealed class Progress
-{
-    private readonly string _file;
-
-    /// <summary>What the previous run was doing when it died, or null.</summary>
-    public string? DiedAt { get; }
-
-    public Progress(string directory)
-    {
-        _file = Path.Combine(directory, "progress.txt");
-        try { if (File.Exists(_file)) DiedAt = File.ReadAllText(_file); }
-        catch (Exception) { }
-        if (DiedAt == "") DiedAt = null;
-    }
-
-    public void Note(string what)
-    {
-        try
-        {
-            using var stream = new FileStream(_file, FileMode.Create, FileAccess.Write);
-            stream.Write(System.Text.Encoding.UTF8.GetBytes(what));
-            stream.Flush(flushToDisk: true);
-        }
-        catch (Exception) { }
-    }
-
-    public void Clear() => Note("");
 }
