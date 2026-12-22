@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- HelloKotlin as a native shared library with a C ABI (Exports.cs), so that a process on another .NET
+       version, or no .NET at all, can P/Invoke it. For a TV add -p:Armel=true (see NativeAotArmel.targets). -->
+  <PropertyGroup>
+    <!-- net11.0 by default: the ilc of .NET 10 crashes on the coroutines library (docs/nativeaot-armel.md). -->
+    <TargetFramework>$(AotFramework)</TargetFramework>
+    <TargetFramework Condition="'$(TargetFramework)' == ''">net11.0</TargetFramework>
+    <!-- Not "hellokotlin": assembly names ignore case and ilc would mix it up with HelloKotlin.dll. -->
+    <AssemblyName>kotlinhello</AssemblyName>
+    <RootNamespace>HelloAot</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- One warning per call site instead of one per assembly: docs/nativeaot-armel.md lists them. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <IlcGenerateStackTraceData>true</IlcGenerateStackTraceData>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Kotlin)' != 'false'">
+    <Reference Include="$(KotlinDir)/*.dll" Private="true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Kotlin)' == 'false'">
+    <Compile Remove="Exports.cs" />
+  </ItemGroup>
+  <Import Project="NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
+</Project>

@@ -1,0 +1,134 @@
+package hello
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+enum class Suit { CLUBS, HEARTS, SPADES }
+
+data class Card(val suit: Suit, val rank: Int, val weight: Double)
+
+sealed interface Shape {
+    data class Circle(val r: Double) : Shape
+    data class Rect(val w: Float, val h: Float) : Shape
+}
+
+@kotlin.jvm.JvmInline
+value class Meters(val v: Float)
+
+inline fun <reified T> nameOf(): String = T::class.simpleName ?: "?"
+
+inline fun <reified T> countOf(items: List<Any>): Int = items.count { it is T }
+
+class Lazy1 { val v by lazy { "lazy" } }
+
+/**
+ * Small self-checks of the Kotlin features that ahead-of-time compilation could break (generic
+ * instantiation over value types, reflection, collections, coroutines). Each returns text; CI runs them
+ * on the JIT and in the NativeAOT library and compares the two.
+ */
+object AotProbes {
+    private val probes: List<Pair<String, () -> String>> = listOf(
+        "maps" to {
+            val m = linkedMapOf(3 to 1.5, 1 to 2.5)
+            m[2] = 3.5
+            val g = (1..10).groupBy { it % 3 }.mapValues { e -> e.value.sum() }
+            "$m $g ${hashMapOf(1L to 'c', 2L to 'd').values.sorted()} ${mapOf(Suit.HEARTS to 1)}"
+        },
+        "arrays" to {
+            val a = Array(3) { i -> Meters(i.toFloat()) }
+            val n = arrayOfNulls<Card>(2)
+            val t = listOf(1, 2, 3).toTypedArray()
+            val d = listOf(Card(Suit.CLUBS, 1, 0.5)).toTypedArray()
+            "${a.map { it.v }} ${n.size} ${t.contentToString()} ${d[0]} ${longArrayOf(3, 1, 2).sorted()}"
+        },
+        "sequences" to {
+            generateSequence(1) { it * 2 }.map { it.toDouble() / 3 }.filter { it > 1 }.take(3)
+                .joinToString { it.toInt().toString() } + sequence { yield(1); yieldAll(listOf(2, 3)) }.toList()
+        },
+        "sorting" to {
+            listOf(Card(Suit.SPADES, 2, 1.0), Card(Suit.CLUBS, 9, 2.0), Card(Suit.SPADES, 1, 3.0))
+                .sortedWith(compareBy<Card> { it.suit }.thenByDescending { it.rank })
+                .joinToString { "${it.suit}${it.rank}" }
+        },
+        "enums" to { "${Suit.entries} ${Suit.valueOf("HEARTS").ordinal} ${enumValues<Suit>().size}" },
+        "reified" to {
+            "${nameOf<Card>()} ${nameOf<Int>()} ${nameOf<String>()} ${countOf<Int>(listOf(1, "a", 2, 3L))} " +
+                "${Card(Suit.CLUBS, 1, 1.0)::class.simpleName}"
+        },
+        "sealed" to {
+            listOf<Shape>(Shape.Circle(2.0), Shape.Rect(2f, 3f)).joinToString {
+                when (it) {
+                    is Shape.Circle -> "c${it.r}"
+                    is Shape.Rect -> "r${it.w * it.h}"
+                }
+            }
+        },
+        "text" to {
+            "${"a1b22".replace(Regex("[0-9]+"), "#")} ${"x,y".split(",")} ${"%".padStart(3)} ${1.5f} ${1e10} ${"42".toInt() + 1} " +
+                "${"nope".toIntOrNull()} ${Regex("(\\w)(\\d)").find("a7")?.groupValues}"
+        },
+        "lazy" to { Lazy1().v },
+        "exceptions" to {
+            val a = try { listOf<Int>().first(); "none" } catch (e: NoSuchElementException) { "nse" }
+            val b = try { (("s" as Any) as Int).toString() } catch (e: ClassCastException) { "cce" }
+            val c = try { error("boom") } catch (e: IllegalStateException) { e.message } finally { }
+            val d = runCatching { listOf(1)[5] }.isFailure
+            "$a $b $c $d"
+        },
+        "coroutines" to {
+            runBlocking {
+                val r = (1..20).map { i -> async(Dispatchers.Default) { delay(1); i * i } }.awaitAll().sum()
+                val t = withTimeoutOrNull(5) { delay(5000); 1 }
+                val c = Channel<Double>(2)
+                launch { for (i in 1..3) c.send(i / 2.0); c.close() }
+                var s = 0.0
+                for (x in c) s += x
+                "$r $t $s ${withContext(Dispatchers.Default) { 7L }}"
+            }
+        },
+        "flows" to {
+            runBlocking {
+                val f = flow { for (i in 1..5) emit(i) }.filter { it % 2 == 1 }.map { it * 1.5 }.toList()
+                val state = MutableStateFlow(0)
+                val gate = CompletableDeferred<Int>()
+                launch { gate.complete(state.first { it == 3 }) }
+                for (i in 1..3) { state.value = i; kotlinx.coroutines.yield() }
+                val m = Mutex()
+                var n = 0
+                (1..50).map { launch(Dispatchers.Default) { m.withLock { n++ } } }.forEach { it.join() }
+                "$f ${gate.await()} $n"
+            }
+        },
+    )
+
+    fun count(): Int = probes.size
+
+    fun name(index: Int): String = probes[index].first
+
+    fun run(index: Int): String = try {
+        probes[index].second()
+    } catch (e: Throwable) {
+        "THROWN $e"
+    }
+}
+
+// For C#: `AotProbesKt.probeCount()` instead of the object's instance.
+fun probeCount(): Int = AotProbes.count()
+fun probeName(index: Int): String = AotProbes.name(index)
+fun runProbe(index: Int): String = AotProbes.run(index)

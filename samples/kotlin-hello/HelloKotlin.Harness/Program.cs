@@ -35,6 +35,14 @@ app.onKey("Return");
 Expect("after OK", Title, "count = 0", "even", Help);
 app.dispose();
 Console.WriteLine($"disposed, labels left: {host.Labels.Count}");
+// The same probes run in the NativeAOT library (../HelloAot); the file is what it is compared with.
+var probes = Enumerable.Range(0, AotProbesKt.probeCount()).Select(i => $"{AotProbesKt.probeName(i)}: {AotProbesKt.runProbe(i)}").ToArray();
+foreach (var p in probes)
+{
+    Console.WriteLine($"probe {p}");
+    if (p.Contains("THROWN")) failures++;
+}
+if (args.Length > 0) File.WriteAllLines(args[0], probes);
 Console.WriteLine(failures == 0 ? "OK" : $"FAILED ({failures})");
 return failures == 0 ? 0 : 1;
 
