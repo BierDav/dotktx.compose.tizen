@@ -105,7 +105,7 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - name: Fetch the patched DotKt and Compose UI's packages
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: eng/fetch-packages.sh all
+        run: eng/fetch-packages.sh compose
       # JSON BIR is what the scanner below reads.
       - run: dotnet build kotlin/PlayerTest -c Release -o out/playertest -p:DotKtBirFormat=json
       - name: Look for what DotKt 0.9.41 is known to compile wrongly
