@@ -1,7 +1,7 @@
 {
   "msbuild-sdks": {
-    "DotKt.Sdk.Mpp": "0.9.37",
-    "DotKt.Sdk": "0.9.37",
+    "DotKt.Sdk.Mpp": "0.9.41",
+    "DotKt.Sdk": "0.9.41",
     "Microsoft.Build.NoTargets": "3.7.134"
   }
 }

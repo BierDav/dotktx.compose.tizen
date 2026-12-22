@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using DotKtX.Compose.Tizen.Host;
+using DotKtX.Compose.Tizen.Player;
 using DotKtX.Compose.Tizen.TestScene;
 using Tizen.NUI;
 
@@ -9,6 +10,7 @@ namespace DotKtX.Compose.Tizen;
 internal sealed class Program : NUIApplication
 {
     private ComposeHost? _host;
+    private PlayerBridge? _player;
 
     protected override void OnCreate()
     {
@@ -28,7 +30,7 @@ internal sealed class Program : NUIApplication
         {
             try
             {
-                var services = new SceneServices(null, Exit);
+                var services = new SceneServices(_player = new PlayerBridge(() => TizenMediaBackend.ForWindow(Window.Default)), Exit);
                 var dirs = Current.DirectoryInfo;
                 var scene = new NativeScene(services, dirs.Data.TrimEnd('/'), dirs.Cache.TrimEnd('/'), CultureInfo.CurrentUICulture.Name);
                 services.PlayerStateChanged += scene.SetPlayerState;
@@ -47,6 +49,7 @@ internal sealed class Program : NUIApplication
     protected override void OnTerminate()
     {
         _host?.Dispose();
+        _player?.Dispose();
         base.OnTerminate();
     }
 

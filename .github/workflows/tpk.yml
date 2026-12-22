@@ -2,7 +2,7 @@ name: tpk
 
 on:
   push:
-    branches: [clr/host, main]
+    branches: [clr/host, clr/player, main]
   workflow_dispatch:
 
 permissions:
@@ -121,7 +121,7 @@ jobs:
           tools/tizen9-armel/fetch.sh /tmp/tizen9
           dotnet build tests/TizenCompileCheck -c Release -v q
           timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/TizenCompileCheck/bin/Release/net6.0/TizenCompileCheck.dll" \
-            "$PWD/app/bin/QuayTv.dll" "$PWD/app/bin/DotKtX.Compose.Tizen.Scene.dll"
+            "$PWD"/app/bin/QuayTv.dll "$PWD"/app/bin/DotKtX.*.dll
 
       - uses: actions/upload-artifact@v4
         with:
@@ -130,6 +130,7 @@ jobs:
 
   publish:
     needs: tpk
+    if: github.ref != 'refs/heads/clr/player'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
