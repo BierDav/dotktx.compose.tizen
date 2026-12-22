@@ -1,0 +1,181 @@
+name: skia-scene
+
+# kotlin/SkiaScene: libtvscene.so that draws with Skia, tested on Mesa's software renderers without a screen.
+on:
+  push:
+    branches: [clr/skia-scene]
+    paths: ["kotlin/**", "samples/SkiaScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/skia-scene.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  SKIKO_VERSION: 0.2.0-bierdav.79
+  DOTNET_AOT: 11.0.1
+
+jobs:
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      # The release of the bindings keeps only its newest version, so this one is kept in a cache.
+      - uses: actions/cache@v4
+        id: skiko
+        with: { path: kotlin/packages/*.nupkg, key: "skiko-${{ env.SKIKO_VERSION }}" }
+      - if: steps.skiko.outputs.cache-hit != 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download ci-clr-compose-ui -R BierDav/dotktx.compose -D kotlin/packages -p "DotKtX.JetBrains.Skiko.$SKIKO_VERSION.nupkg"
+      - run: |
+          dotnet build kotlin/SkiaScene -c Release -o out/plain -p:SkikoVersion=$SKIKO_VERSION
+          dotnet build kotlin/SkiaSceneTest -c Release -o out/test
+          dotnet run --project samples/kotlin-hello/AotRoots -- out/plain out/roots.rd.xml
+          cp -r out/plain out/count && dotnet run --project kotlin/CountSkiaObjects -- out/count
+      - uses: actions/upload-artifact@v4
+        with: { name: kotlin, path: out }
+
+  # libskiko.so and the bindings must come from the same skiko sources.
+  libskiko:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - run: |
+          mkdir -p s/x64 s/armel
+          gh release download ci-clr-native-desktop -R BierDav/skiko -p libskiko-linux-x64.so -O s/x64/libskiko.so
+          gh release download ci-clr-native-arm32 -R BierDav/skiko -p libskiko-linux-armel.so -O s/armel/libskiko.so
+          sha256sum s/*/*
+      - uses: actions/upload-artifact@v4
+        with: { name: libskiko, path: s }
+
+  x64:
+    needs: [kotlin, libskiko]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/download-artifact@v4
+        with: { name: libskiko, path: skiko }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "6.0.x\n11.0.x" }
+      - name: Publish
+        run: |
+          rm -f kotlin/global.json
+          sudo apt-get update -q && sudo apt-get install -yq libegl1 libgles2 libgl1 libgl1-mesa-dri libegl-mesa0 libfontconfig1 >/dev/null
+          for v in plain count; do
+            dotnet publish kotlin/SceneLib -c Release -r linux-x64 -o out/x64-$v -p:KotlinDir=$PWD/out/$v -p:KotlinRoots=$PWD/out/roots.rd.xml \
+              -p:SceneFactory=tvscene.skia.DemoContentKt.createSkiaScene -p:SceneResources=$PWD/kotlin/SkiaScene/resources -p:SkikoDir=$PWD/skiko/x64 \
+              -p:CountSkiaObjects=$([ $v = count ] && echo true || echo false) 2>&1 | grep -v 'warning IL'
+            cp skiko/x64/libskiko.so out/x64-$v/
+          done
+          ls -la out/x64-*; readelf -d out/x64-plain/libtvscene.so | grep -E 'NEEDED|RUNPATH|RPATH'
+      - name: Test in .NET 6
+        run: |
+          mkdir -p pictures
+          LIBGL_ALWAYS_SOFTWARE=1 dotnet out/test/SkiaSceneTest.dll out/x64-count/libtvscene.so 5000 pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures-x64, path: pictures }
+
+  qemu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: qemu-arm, key: qemu-arm-10.2.1-thumb-pc-1 }
+      - name: Build qemu-arm with the PC masked on sigreturn
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build pkg-config libglib2.0-dev python3-venv flex bison
+          mkdir q && curl -sSfL https://download.qemu.org/qemu-10.2.1.tar.xz | tar -xJ -C q --strip-components=1
+          cd q
+          python3 - <<'P'
+          p = "linux-user/arm/signal.c"
+          s = open(p).read()
+          a = "    cpsr_write(env, cpsr, CPSR_USER | CPSR_EXEC, CPSRWriteByInstr);\n\n    err |= !valid_user_regs(env);"
+          assert s.count(a) == 1
+          s = s.replace(a, a.replace("\n\n", "\n    env->regs[15] &= env->thumb ? ~1u : ~3u;\n\n"))
+          open(p, "w").write(s)
+          P
+          ./configure --target-list=arm-linux-user --static --disable-system --disable-tools --disable-docs >/dev/null
+          ninja -C build qemu-arm && cp build/qemu-arm ..
+      - uses: actions/upload-artifact@v4
+        with: { name: qemu-arm, path: qemu-arm }
+
+  rootfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: rootfs-*.tar.gz
+          key: tizen9-rootfs-${{ hashFiles('eng/tizen-rootfs.py') }}-3
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libarchive-tools
+          # The packages eng/common/cross/tizen-fetch.sh of dotnet/runtime takes, from the 9.0 release.
+          python3 eng/tizen-rootfs.py 9.0 build gcc gcc-devel-static glibc glibc-devel libicu-devel libatomic linux-glibc-devel \
+            libgcc libstdc++-devel libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 \
+            libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release
+          python3 eng/tizen-rootfs.py 9.0 run glibc libgcc libstdc++ coreclr corefx-managed corefx-native libicu libopenssl11 tizen-release &
+          wait %1; wait %2
+          cat run/etc/tizen-release; ls build/usr/lib/gcc/*/*
+          for d in build run; do tar -czf rootfs-$d.tar.gz -C $d .; done
+      - uses: actions/upload-artifact@v4
+        with: { name: rootfs, path: rootfs-*.tar.gz, compression-level: 0 }
+
+  armel:
+    needs: [kotlin, libskiko, rootfs, qemu]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/download-artifact@v4
+        with: { name: libskiko, path: skiko }
+      - uses: actions/download-artifact@v4
+        with: { name: rootfs }
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 11.0.x }
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - name: Tools
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq lld llvm clang libarchive-tools >/dev/null
+          mkdir build pack && tar -xzf rootfs-build.tar.gz -C build
+          gh release download ci-nativeaot-armel -R $GITHUB_REPOSITORY -p "nativeaot-linux-armel-$DOTNET_AOT.tar.gz" -O - | tar -xz -C pack
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+      - name: Publish
+        run: |
+          rm -f kotlin/global.json
+          for v in plain count; do
+            dotnet publish kotlin/SceneLib -c Release -r linux-arm -o out/armel-$v -p:KotlinDir=$PWD/out/$v -p:KotlinRoots=$PWD/out/roots.rd.xml \
+              -p:SceneFactory=tvscene.skia.DemoContentKt.createSkiaScene -p:SceneResources=$PWD/kotlin/SkiaScene/resources -p:SkikoDir=$PWD/skiko/armel \
+              -p:CountSkiaObjects=$([ $v = count ] && echo true || echo false) -p:RuntimeFrameworkVersion=$DOTNET_AOT \
+              -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build 2>&1 | grep -v 'warning IL'
+            cp skiko/armel/libskiko.so out/armel-$v/
+            eng/check-armel.sh out/armel-$v/libtvscene.so 2.30
+          done
+          eng/check-armel.sh out/armel-plain/libskiko.so 2.30
+          ls -la out/armel-*; readelf -d out/armel-plain/libtvscene.so | grep -E 'NEEDED|RUNPATH|RPATH'
+      - uses: actions/upload-artifact@v4
+        with: { name: armel, path: "out/armel-plain/*.so" }
+      - name: Test in Tizen 9's own .NET 6.0.9
+        run: |
+          chmod +x qemu-arm; mkdir -p pictures; export QEMU=$PWD/qemu-arm
+          time timeout 900 tools/tizen9-armel/run.sh /tmp/tizen9 $PWD/out/test/SkiaSceneTest.dll $PWD/out/armel-count/libtvscene.so 60 $PWD/pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures-armel, path: pictures }
