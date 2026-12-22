@@ -25,13 +25,9 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
-      # The release of the bindings keeps only its newest version, so this one is kept in a cache.
-      - uses: actions/cache@v4
-        id: skiko
-        with: { path: kotlin/packages/*.nupkg, key: "skiko-${{ env.SKIKO_VERSION }}" }
-      - if: steps.skiko.outputs.cache-hit != 'true'
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release download ci-clr-compose-ui -R BierDav/dotktx.compose -D kotlin/packages -p "DotKtX.JetBrains.Skiko.$SKIKO_VERSION.nupkg"
+      # Kept in a release of our own: the bindings' release only has their newest version.
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release download ci-clr-skia-deps -R $GITHUB_REPOSITORY -D kotlin/packages -p "DotKtX.JetBrains.Skiko.$SKIKO_VERSION.nupkg"
       - run: |
           dotnet build kotlin/SkiaScene -c Release -o out/plain -p:SkikoVersion=$SKIKO_VERSION
           dotnet build kotlin/SkiaSceneTest -c Release -o out/test
@@ -47,9 +43,9 @@ jobs:
     steps:
       - run: |
           mkdir -p s/x64 s/armel
-          gh release download ci-clr-native-desktop -R BierDav/skiko -p libskiko-linux-x64.so -O s/x64/libskiko.so
-          gh release download ci-clr-native-arm32 -R BierDav/skiko -p libskiko-linux-armel.so -O s/armel/libskiko.so
-          sha256sum s/*/*
+          gh release download ci-clr-skia-deps -R $GITHUB_REPOSITORY
+          sha256sum -c SHA256SUMS
+          mv libskiko-linux-x64.so s/x64/libskiko.so; mv libskiko-linux-armel.so s/armel/libskiko.so
       - uses: actions/upload-artifact@v4
         with: { name: libskiko, path: s }
 
@@ -78,7 +74,7 @@ jobs:
       - name: Test in .NET 6
         run: |
           mkdir -p pictures
-          LIBGL_ALWAYS_SOFTWARE=1 dotnet out/test/SkiaSceneTest.dll out/x64-count/libtvscene.so 5000 pictures
+          DOTNET_ROLL_FORWARD=LatestPatch LIBGL_ALWAYS_SOFTWARE=1 dotnet out/test/SkiaSceneTest.dll out/x64-count/libtvscene.so 5000 pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pictures-x64, path: pictures }
