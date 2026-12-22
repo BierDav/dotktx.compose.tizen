@@ -11,6 +11,10 @@ using Mono.Cecil.Cil;
 // combination with each primitive, because every value type needs code of its own (Array<Int>.sortWith,
 // `val x: Int by map`). An app's own value types (enums, value classes) in those calls must be passed as
 // `Namespace.Type, Assembly`; the exception names what is missing.
+//
+// DotKt also looks up members of the collection and iterator interfaces by name at run time (StarProjectionRuntime.kt),
+// for calls on a collection whose element type is unknown, such as MutableIterator.remove in Compose's
+// RememberEventDispatcher. It annotates some of them for the trimmer; this keeps all of them.
 const string Reference = "System.Object, System.Runtime";
 string[] valueTypes =
 [
@@ -21,6 +25,8 @@ string[] valueTypes =
 const int MaxVarying = 5;
 
 var output = new List<string>();
+AddInterfaces("System.Private.CoreLib", ["IEnumerable`1", "IEnumerator`1", "ICollection`1", "IReadOnlyCollection`1", "IList`1", "IReadOnlyList`1",
+    "ISet`1", "IReadOnlySet`1", "IDictionary`2", "IReadOnlyDictionary`2"], "System.Collections.Generic.");
 foreach (var file in Directory.GetFiles(args[0], "*.dll").Order())
 {
     using var module = ModuleDefinition.ReadModule(file);
@@ -28,6 +34,8 @@ foreach (var file in Directory.GetFiles(args[0], "*.dll").Order())
         .SelectMany(m => m.Body.Instructions)
         .Where(i => i.OpCode.Code == Code.Ldtoken).Select(i => i.Operand).OfType<MethodDefinition>()
         .Where(m => m.HasGenericParameters).Distinct().OrderBy(m => m.FullName).ToList();
+    if (module.Assembly.Name.Name == "DotKt.Stdlib")
+        AddInterfaces("DotKt.Stdlib", module.Types.Where(t => t.IsInterface && t.IsPublic && t.HasGenericParameters && t.Namespace == "kotlin.collections").Select(t => t.Name), "kotlin.collections.");
     if (helpers.Count == 0) continue;
     output.Add($"    <Assembly Name=\"{module.Assembly.Name.Name}\">");
     foreach (var helper in helpers)
@@ -42,6 +50,19 @@ foreach (var file in Directory.GetFiles(args[0], "*.dll").Order())
     output.Add("    </Assembly>");
 }
 File.WriteAllLines(args[1], ["<Directives>", "  <Application>", .. output, "  </Application>", "</Directives>"]);
+
+void AddInterfaces(string assembly, IEnumerable<string> names, string prefix)
+{
+    output.Add($"    <Assembly Name=\"{assembly}\">");
+    foreach (var name in names.Order())
+    {
+        // The open type stands for all reference types.
+        output.Add($"      <Type Name=\"{prefix}{name}\" Dynamic=\"Required All\" />");
+        if (!name.EndsWith("`1")) continue;
+        foreach (var type in valueTypes) output.Add($"      <Type Name=\"{prefix}{name}[[{type}]]\" Dynamic=\"Required All\" />");
+    }
+    output.Add("    </Assembly>");
+}
 
 IEnumerable<string[]> Instantiations(MethodDefinition helper)
 {

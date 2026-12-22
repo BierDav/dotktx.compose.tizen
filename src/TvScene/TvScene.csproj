@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The scene contract and the C# side of native/include/tvscene.h. No TizenFX, so tests can run it on a PC. -->
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>10</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>DotKtX.Compose.Tizen.Host</RootNamespace>
+    <AssemblyName>DotKtX.Compose.Tizen.Scene</AssemblyName>
+  </PropertyGroup>
+
+</Project>
