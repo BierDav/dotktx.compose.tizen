@@ -209,17 +209,20 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
   memory per frame stayed within 4 KB.
 - `libtvscene.so` is 19.7 MB on armel, with foundation, coil and 4 MB of posters.
 
-- The same with patched DotKt 0.9.42-bierdav.5, Compose build 91 and coil .23 (release `ci-clr-perf-scene-2`, an app of its own
-  so that a TV can have both). Compose build 89 with DotKt 0.9.41 still allocated about 1,530 KB, so the gain is DotKt's:
+- The same with patched DotKt (release `ci-clr-perf-scene-2`, an app of its own so that a TV can have it beside the first).
+  Compose build 89 with DotKt 0.9.41 still allocated about 1,530 KB, so the gain is DotKt's:
 
-| | x64 | armel in QEMU |
+| | 0.9.42-bierdav.5, Compose 91, coil .23 | 0.9.42-bierdav.6, Compose 94, coil .25 |
 |---|---|---|
-| managed memory per drawn frame | 337 KB | 487 KB |
-| garbage collections in the run, and pauses | 39/10/8, 0.17 s | 121/26/4, 0.8 s |
+| managed memory per drawn frame, x64 | 337 KB | 261 KB |
+| managed memory per drawn frame, armel in QEMU | 487 KB | 341 KB |
+| garbage collections in the run, and pauses, x64 | 39/10/8, 0.17 s | 32/10/8, 0.17 s |
+| the same, armel | 121/26/4, 0.8 s | 82/14/4, 0.9 s |
+| of the x64 memory: DotKt | 197 KB | 122 KB |
 
-- What is left of it on x64: DotKt 197 KB, Compose 88, coil and okio 21, coroutines 15, skiko's bindings 14. The two largest parts
-  of DotKt's are finding a mutable iterator's methods by reflection (`erasedMutableIteratorMethod`, 65 KB, mostly for
-  `kotlinFunctionObject`) and `CoroutineContext.plus`, which still calls `minusKey` by reflection (42 KB, one per coroutine).
+- What is left of build 6 on x64: DotKt 122 KB, Compose 87, coil and okio 21, coroutines 16, skiko's bindings 14. The largest part
+  of DotKt's is `CoroutineContext.plus`, which still calls `minusKey` by reflection (44 KB, nearly all of it when a coroutine is
+  created). Build 6 no longer looks up a mutable iterator's methods for `kotlinFunctionObject`, which was 65 KB in build 5.
 
 ### What allocates the 1,530 KB per frame
 
