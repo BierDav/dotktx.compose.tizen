@@ -17,8 +17,10 @@ var known = valueTypes.Concat(appValueTypes).ToHashSet();
 // (`Map<Int, Color>`). Helpers with several type parameters get theirs from such types, so no other type needs code there.
 var (usedValueTypes, mixedArguments) = TypeArguments();
 string[] dictionaryKeys = [Reference, "System.Int32, System.Runtime", "System.Int64, System.Runtime"];
-// Only the last parameters vary: the map helpers begin with four that describe the (String) key.
 const int MaxVarying = 5;
+var resolver = new DefaultAssemblyResolver();
+resolver.AddSearchDirectory(args[0]);
+var reading = new ReaderParameters { AssemblyResolver = resolver };
 
 var output = new List<string>();
 AddInterfaces("System.Private.CoreLib", ["IEnumerable", "IEnumerator", "ICollection", "IList", "IDictionary", "IDictionaryEnumerator"], "System.Collections.");
@@ -26,18 +28,19 @@ AddInterfaces("System.Private.CoreLib", ["IEnumerable`1", "IEnumerator`1", "ICol
     "ISet`1", "IReadOnlySet`1", "IDictionary`2", "IReadOnlyDictionary`2"], "System.Collections.Generic.");
 foreach (var file in Directory.GetFiles(args[0], "*.dll").Order())
 {
-    using var module = ModuleDefinition.ReadModule(file);
+    using var module = ModuleDefinition.ReadModule(file, reading);
     var helpers = module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody)
         .SelectMany(m => m.Body.Instructions)
-        .Where(i => i.OpCode.Code == Code.Ldtoken).Select(i => i.Operand).OfType<MethodDefinition>()
-        .Where(m => m.HasGenericParameters).Distinct().OrderBy(m => m.FullName).ToList();
+        .Where(i => i.OpCode.Code == Code.Ldtoken && i.Operand is MethodDefinition { HasGenericParameters: true })
+        .GroupBy(i => (MethodDefinition)i.Operand).OrderBy(g => g.Key.FullName).ToList();
     if (module.Assembly.Name.Name == "DotKt.Stdlib")
         AddInterfaces("DotKt.Stdlib", module.Types.Where(t => t.IsInterface && t.IsPublic && t.HasGenericParameters && t.Namespace == "kotlin.collections").Select(t => t.Name), "kotlin.collections.");
     if (helpers.Count == 0) continue;
     output.Add($"    <Assembly Name=\"{module.Assembly.Name.Name}\">");
-    foreach (var helper in helpers)
+    foreach (var calls in helpers)
     {
-        var instantiations = Instantiations(helper).DistinctBy(a => string.Join(";", a)).ToList();
+        var helper = calls.Key;
+        var instantiations = calls.SelectMany(call => Instantiations(helper, call)).DistinctBy(a => string.Join(";", a)).ToList();
         Console.WriteLine($"{module.Assembly.Name.Name}: {helper.DeclaringType.FullName}.{helper.Name}<{helper.GenericParameters.Count}>, {instantiations.Count} instantiations");
         output.Add($"      <Type Name=\"{Escape(helper.DeclaringType)}\">");
         foreach (var instantiation in instantiations)
@@ -73,35 +76,131 @@ IEnumerable<string> ValueTypes(string assembly)
     return module.GetTypes().Where(t => t.IsValueType && !t.HasGenericParameters && !t.Name.Contains('<')).Select(t => $"{t.FullName.Replace('/', '+')}, {assembly}").ToList();
 }
 
-IEnumerable<string[]> Instantiations(MethodDefinition helper)
+// What one call can ask for. DotKt.Stdlib's starProjectionInvokeCapturedHelper takes each type argument from the call, except
+// those that the call's plan reads from an object's type.
+IEnumerable<string[]> Instantiations(MethodDefinition helper, Instruction call)
 {
     var parameters = helper.GenericParameters;
     var shared = parameters.Select(Bound).ToArray();
+    var sources = Sources(helper, call, shared);
     yield return shared;
     // A parameter bounded by a real type (CoroutineContext.Element) is always a reference type.
-    var varying = Enumerable.Range(0, parameters.Count).Where(i => shared[i] == Reference).TakeLast(MaxVarying).ToArray();
+    var varying = sources.Where((s, i) => s != null && shared[i] == Reference).Distinct().Order(StringComparer.Ordinal).TakeLast(MaxVarying).ToArray();
     if (parameters.Count == 1 && varying.Length == 1)
         foreach (var type in appValueTypes) yield return [type];
     foreach (var type in valueTypes.Concat(parameters.Count == 1 ? [] : usedValueTypes))
         for (var mask = 1; mask < 1 << varying.Length; mask++)
-        {
-            var arguments = shared.ToArray();
-            for (var bit = 0; bit < varying.Length; bit++)
-                if ((mask >> bit & 1) != 0) arguments[varying[bit]] = type;
-            if (Fits(arguments)) yield return arguments;
-        }
+            if (Close(v => (mask >> v & 1) != 0 ? type : Reference) is { } arguments) yield return arguments;
     // Several value types only as they occur, next to each other: every mixture in every position would be most of the file.
     foreach (var mixed in mixedArguments)
         for (var start = 0; start + mixed.Length <= varying.Length; start++)
-        {
-            var arguments = shared.ToArray();
-            for (var i = 0; i < mixed.Length; i++) arguments[varying[start + i]] = mixed[i];
-            if (Fits(arguments)) yield return arguments;
-        }
+            if (Close(v => v >= start && v < start + mixed.Length ? mixed[v - start] : Reference) is { } arguments) yield return arguments;
 
-    // `A : B` holds for B = object and for A = B.
-    bool Fits(string[] arguments) => parameters.All(p => Constraint(p) is not GenericParameter b
-        || arguments[b.Position] == Reference || arguments[b.Position] == arguments[p.Position]);
+    string[]? Close(Func<int, string> choose)
+    {
+        var arguments = shared.Select((a, i) => a == Reference && Array.IndexOf(varying, sources[i]) is >= 0 and var v ? choose(v) : a).ToArray();
+        // `A : B` holds for B = object and for A = B.
+        return parameters.All(p => Constraint(p) is not GenericParameter b
+            || arguments[b.Position] == Reference || arguments[b.Position] == arguments[p.Position]) ? arguments : null;
+    }
+}
+
+// For each type argument of the helper what decides over it: a type parameter of the caller, which may stand in several places,
+// or the type of an object. Null: always the same; if that is a value type, it goes into `shared`. The call is
+//   ldtoken helper, ldtoken its type, GetMethodFromHandle, castclass, Type[] arguments, Type[] owners, int[] plan, object[] ...
+// where each of the plan's rows of five reads one argument from an owner: object, position in the owner, argument, the
+// argument that is the same but `object` for a value type (or -1), rank.
+string?[] Sources(MethodDefinition helper, Instruction call, string[] shared)
+{
+    var at = call;
+    try
+    {
+        return Read();
+    }
+    catch (NotSupportedException e)
+    {
+        // Then every argument may be anything.
+        Console.WriteLine($"{helper.FullName}: {e.Message} at {at}, so it gets more instantiations than it needs");
+        return shared.Select((_, i) => $"2{i:00}").ToArray();
+    }
+
+    string?[] Read()
+    {
+        Next();
+        Next();
+        if (Next().Operand is not MethodReference { Name: "GetMethodFromHandle" } || Next().OpCode.Code != Code.Castclass) throw Unknown("another use");
+        var arguments = ReadArray("System.Type", ReadType);
+        if (arguments.Length != shared.Length) throw Unknown("another number of type arguments");
+        var constants = arguments.Select(a => a is GenericParameter ? Reference : Constant(a)).ToArray();
+        var sources = arguments.Select(a => a is GenericParameter p ? $"{(p.Type == GenericParameterType.Type ? 0 : 1)}{p.Position:00}" : null).ToArray();
+        ReadPlan(arguments, sources);
+        while (at != null && at.Operand is not MethodReference { DeclaringType.Name: "StarProjectionRuntimeKt" }) Next();
+        if (at?.Operand is not MethodReference { Name: "starProjectionInvokeCapturedHelper" or "starProjectionInvokeCapturedHelperUnit" }) throw Unknown("another call");
+        for (var i = 0; i < shared.Length; i++)
+            if (constants[i] != Reference && sources[i] == null) shared[i] = constants[i];
+        return sources;
+    }
+
+    void ReadPlan(TypeReference[] arguments, string?[] sources)
+    {
+        if (at.OpCode.Code == Code.Ldnull) return;
+        ReadArray("System.Type", ReadType);
+        var plan = ReadArray("System.Int32", ReadNumber);
+        if (plan.Length % 5 != 0) throw Unknown("another plan");
+        for (var row = 0; row < plan.Length; row += 5)
+            // Only a reference type is a super- or subtype of String.
+            if (arguments[plan[row + 2]].FullName != "System.String") sources[plan[row + 2]] = $"2{plan[row + 2]:00}";
+    }
+
+    string Constant(TypeReference type)
+    {
+        if (type is not GenericInstanceType && ValueType(type) is var value && value != Reference) return value;
+        if (type is ArrayType || !(type.IsValueType || type.Resolve() is { IsValueType: true })) return Reference;
+        if (type is GenericInstanceType) throw Unknown($"the type argument {type}");
+        return $"{type.FullName.Replace('/', '+')}, {(type.Scope is AssemblyNameReference a ? a.Name : type.Module.Assembly.Name.Name)}";
+    }
+
+    T[] ReadArray<T>(string type, Func<T> read)
+    {
+        var array = new T[ReadNumber()];
+        if (Next().Operand is not TypeReference t || t.FullName != type) throw Unknown($"no array of {type}");
+        while (at.OpCode.Code == Code.Dup)
+        {
+            Next();
+            array[ReadNumber()] = read();
+            if (Next().OpCode.Code is not (Code.Stelem_Ref or Code.Stelem_I4)) throw Unknown("a longer expression");
+        }
+        return array;
+    }
+
+    TypeReference ReadType()
+    {
+        var token = Next();
+        if (token.OpCode.Code != Code.Ldtoken || Next().Operand is not MethodReference { Name: "GetTypeFromHandle" }) throw Unknown("no typeof");
+        return (TypeReference)token.Operand;
+    }
+
+    int ReadNumber()
+    {
+        var i = Next();
+        return i.OpCode.Code switch
+        {
+            Code.Ldc_I4_M1 => -1,
+            >= Code.Ldc_I4_0 and <= Code.Ldc_I4_8 => i.OpCode.Code - Code.Ldc_I4_0,
+            Code.Ldc_I4_S => (sbyte)i.Operand,
+            Code.Ldc_I4 => (int)i.Operand,
+            _ => throw Unknown("no number"),
+        };
+    }
+
+    Instruction Next()
+    {
+        var i = at;
+        at = i.Next;
+        return i;
+    }
+
+    static Exception Unknown(string what) => new NotSupportedException(what);
 }
 
 (List<string> Used, List<string[]> Mixed) TypeArguments()
@@ -158,15 +257,15 @@ IEnumerable<string[]> Instantiations(MethodDefinition helper)
             if (arguments[length - 1] != Reference && arguments.Take(length).Where(a => a != Reference).Distinct().Count() > 1)
                 mixed.TryAdd(string.Join(";", arguments.Take(length)), arguments[..length]);
     }
+}
 
-    // The name of a value type that the tool knows, or Reference for everything else.
-    string ValueType(TypeReference type)
-    {
-        if (type is GenericParameter or TypeSpecification) return Reference;
-        var name = type.FullName.Replace('/', '+');
-        var assembly = type.Scope is AssemblyNameReference reference ? reference.Name : type.Module.Assembly.Name.Name;
-        return new[] { $"{name}, {assembly}", $"{name}, System.Runtime" }.FirstOrDefault(known.Contains) ?? Reference;
-    }
+// The name of a value type that the tool knows, or Reference for everything else.
+string ValueType(TypeReference type)
+{
+    if (type is GenericParameter or TypeSpecification) return Reference;
+    var name = type.FullName.Replace('/', '+');
+    var assembly = type.Scope is AssemblyNameReference reference ? reference.Name : type.Module.Assembly.Name.Name;
+    return new[] { $"{name}, {assembly}", $"{name}, System.Runtime" }.FirstOrDefault(known.Contains) ?? Reference;
 }
 
 // The constraint itself satisfies an interface or class constraint; a parameter bounded by another one gets that one's argument.
