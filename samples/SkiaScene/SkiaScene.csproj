@@ -14,7 +14,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="../../src/QuayTv/Host/ComposeHost.cs;../../src/QuayTv/Host/GlFunctions.cs;../../src/QuayTv/Host/Native.cs;../../src/QuayTv/Host/RemoteKeys.cs" LinkBase="Host" />
+    <Compile Include="../../src/QuayTv/Host/ComposeHost.cs;../../src/QuayTv/Host/GlFunctions.cs;../../src/QuayTv/Host/Native.cs;../../src/QuayTv/Host/RemoteKeys.cs;../../src/QuayTv/Host/TextInput.cs" LinkBase="Host" />
     <Compile Include="../AotProbe/Progress.cs" />
     <!-- Not compiled in: NativeLibraries.cs needs it to be another assembly. -->
     <ProjectReference Include="../../src/TvScene/TvScene.csproj" />
