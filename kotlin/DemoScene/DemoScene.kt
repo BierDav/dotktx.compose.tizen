@@ -25,6 +25,8 @@ import tvscene.SceneEnvironment
 import tvscene.SceneKey
 import tvscene.ScenePlayerCommand
 import tvscene.ScenePlayerState
+import tvscene.SceneTextInput
+import tvscene.SceneTextInputState
 import tvscene.SceneTrack
 import tvscene.TvScene
 
@@ -42,6 +44,11 @@ private const val VIDEO_RECT = 1
 private const val KEY_LEFT = 3
 private const val KEY_RIGHT = 4
 private const val KEY_ENTER = 5
+private const val KEY_RED = 29
+private const val TEXT_URL = 1
+private const val TEXT_GO = 1
+private const val TEXT_CHANGED = 0
+private const val TEXT_ACTION = 1
 
 /** What ../SceneLib calls (its SceneFactory property). */
 fun createDemoScene(environment: SceneEnvironment): TvScene = DemoScene(environment)
@@ -124,6 +131,8 @@ class DemoScene(private val env: SceneEnvironment) : TvScene {
     private var commandId = 0L
     private var inRect = false
     private var frames = 0L
+    private var textSession = 0
+    private var textRevision = 0
     private var exitJob: Job? = null
 
     private val dispatcher = FrameDispatcher()
@@ -135,6 +144,10 @@ class DemoScene(private val env: SceneEnvironment) : TvScene {
 
     init {
         info("init ${size(env.width, env.height, env.density)} data ${env.dataDir ?: "(none)"} cache ${env.cacheDir ?: "(none)"} locale ${env.locale ?: "(none)"}")
+        val key = env.storageKey ?: ByteArray(0)
+        val ends = if (key.size > 0) "first ${key[0].toInt() and 255} last ${key[key.size - 1].toInt() and 255}" else "first -1 last -1"
+        val offset = env.utcOffsetMinutes
+        info("device ${env.deviceName ?: "(none)"} time zone ${env.timeZone ?: "(none)"} key ${key.size} bytes, $ends offset ${if (offset == null) Int.MIN_VALUE else offset}")
         scope.launch { recomposer.runRecomposeAndApplyChanges() }
         composition.setContent { Screen() }
     }
@@ -210,6 +223,11 @@ class DemoScene(private val env: SceneEnvironment) : TvScene {
             KEY_LEFT -> if (down && focus.value > 0) focus.value = focus.value - 1
             KEY_RIGHT -> if (down && focus.value < CARDS - 1) focus.value = focus.value + 1
             KEY_ENTER -> if (down && !event.isRepeat) press()
+            KEY_RED -> if (down && !event.isRepeat) {
+                textSession++
+                textRevision = 0
+                type("https://ä", 8, 9)
+            }
             else -> return false
         }
         return true
@@ -241,6 +259,22 @@ class DemoScene(private val env: SceneEnvironment) : TvScene {
         commandId += 1L
         env.host.player(ScenePlayerCommand(type, requestId, commandId, value = value))
     }
+
+    private fun type(text: String, start: Int, end: Int) {
+        textRevision++
+        env.host.textInput(SceneTextInput(textSession, textRevision, TEXT_URL, TEXT_GO, start, end, text))
+    }
+
+    override fun textInput(state: SceneTextInputState) {
+        info("text session ${state.sessionId} revision ${state.revision} event ${state.event} selection ${state.selectionStart}-${state.selectionEnd} ${state.text}")
+        if (state.sessionId != textSession) return
+        if (state.event == TEXT_ACTION) env.host.textInput(SceneTextInput(0))
+        // A scene that does not want what was typed.
+        if (state.event == TEXT_CHANGED && state.text == "no") type("yes", 3, 3)
+    }
+
+    /** Another thread than the rest, so it touches nothing they change. */
+    override fun appEvent(event: Int) = info("app event $event")
 
     override fun playerState(state: ScenePlayerState) {
         if (state.requestId != requestId) return
