@@ -106,3 +106,24 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 - Do not poll with `Volatile.Read(ref x)` in a loop that calls nothing else. Tizen's .NET 6.0.9 then hangs in the next garbage
   collection, without any library of ours (7 of 7 runs under the patched QEMU). The same loop on a `volatile` field passes
   (4 of 4). Whether the TV does the same is not known, and neither is the reason.
+
+## Skia from Kotlin (kotlin/SkiaScene, samples/SkiaScene)
+
+- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.79) and `libskiko-linux-armel.so` match: all 965 imported functions are
+  exported, and both come from the same skiko sources (Skia m159), although the versions in their names differ. Their
+  releases only keep the newest build, so CI takes both from our own release `ci-clr-skia-deps`.
+- `DirectPInvoke` for `skiko` plus linking against `libskiko.so` makes a missing function a build error. `libtvscene.so` finds
+  the library beside itself (RUNPATH `$ORIGIN`).
+- `org_jetbrains_skiko_clr_GLInterface_makeAssembled` takes the host's `tvs_get_proc_address` as it is. skiko's Kotlin API has
+  no function for it, hence the two imports at the end of `SkiaTvScene.kt`.
+- skiko's CLR port has no finalizers: an object that nobody closes leaks. A Kotlin subclass of `SafeHandle` is released by the
+  garbage collector, also under NativeAOT (1010 of 1010 in a test on macOS), so the port could have them.
+- After foreign GL calls Skia needs `resetGLAll()`, in practice before each frame. If the GL context is gone at dispose,
+  `abandon()` must come before anything is closed.
+- `CountSkiaObjects=true` in kotlin/SceneLib counts Skia's objects by kind (kotlin/CountSkiaObjects rewrites skiko's empty
+  `Stats`). The native heap alone is too coarse to show a few leaked objects.
+- Do not measure the native heap on llvmpipe without a swap or `glFinish` per frame. It queues frames and keeps hundreds of MB
+  for them, which looks like a leak in Skia.
+- Text needs `Font.isSubpixel = true` and `FontHinting.NONE`; otherwise Linux spaces the letters unevenly.
+- Costs of the demo scene: `libtvscene.so` 3.4 MB and `libskiko.so` 18.1 MB on armel; 1.4 to 2.5 KB allocated per frame by the
+  library, nothing by the host's .NET. All of it is measured on x86-64 or QEMU, not on a TV.
