@@ -22,6 +22,7 @@ public sealed class ComposeHost : IDisposable
     private readonly Window _window;
     private readonly IComposeSceneHost _scene;
     private readonly Func<RemoteKeyEvent, bool>? _unhandledKey;
+    private readonly TextInput? _textInput;
     private readonly ConcurrentQueue<RemoteKeyEvent> _keys = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly GLView _view;
@@ -31,11 +32,15 @@ public sealed class ComposeHost : IDisposable
     private bool _initialized;
 
     /// <param name="unhandledKey">called on the UI thread for keys the scene did not take (e.g. Back on the start screen)</param>
-    public ComposeHost(Window window, IComposeSceneHost scene, Func<RemoteKeyEvent, bool>? unhandledKey = null)
+    /// <param name="textInput">the scene's; while it is open, it gets the keys</param>
+    public ComposeHost(Window window, IComposeSceneHost scene, Func<RemoteKeyEvent, bool>? unhandledKey = null, TextInput? textInput = null)
     {
         _window = window;
         _scene = scene;
         _unhandledKey = unhandledKey;
+        _textInput = textInput;
+        // The window's own event comes last, after the text field had the key. This one comes first.
+        if (textInput != null) textInput.FirstOpened += () => window.InterceptKeyEvent += OnInterceptKey;
 
         window.SetTransparency(true);
         window.BackgroundColor = Color.Transparent;
@@ -66,9 +71,24 @@ public sealed class ComposeHost : IDisposable
 
     private void OnWindowKey(object? sender, Window.KeyEventArgs e)
     {
-        // The scene sees the key first, before its next frame; what it leaves comes back through DrainUnhandled.
-        _keys.Enqueue(RemoteKeys.Convert(e.Key, ref _lastDown));
+        // While the keyboard is open, OnInterceptKey has handled it.
+        if (_textInput is { IsOpen: true }) return;
+        if (IsForScene(e.Key)) Enqueue(e.Key);
     }
+
+    /// <summary>True keeps the key from the keyboard and everything else in the window.</summary>
+    private bool OnInterceptKey(object? sender, Window.KeyEventArgs e)
+    {
+        if (_textInput is not { IsOpen: true } || !IsForScene(e.Key)) return false;
+        Enqueue(e.Key);
+        return true;
+    }
+
+    private bool IsForScene(Key key) =>
+        _textInput == null || _textInput.IsForScene(key.KeyPressedName ?? "", key.State == Key.StateType.Down, key.Time);
+
+    // The scene sees the key first, before its next frame; what it leaves comes back through DrainUnhandled.
+    private void Enqueue(Key key) => _keys.Enqueue(RemoteKeys.Convert(key, ref _lastDown));
 
     /// <summary>Set by the GL thread when the scene did not consume a key; drained on the UI thread.</summary>
     private readonly ConcurrentQueue<RemoteKeyEvent> _unhandled = new();
@@ -134,6 +154,7 @@ public sealed class ComposeHost : IDisposable
     public void Dispose()
     {
         _window.KeyEvent -= OnWindowKey;
+        _window.InterceptKeyEvent -= OnInterceptKey;
         _view.Unparent();
         _view.Dispose();
     }

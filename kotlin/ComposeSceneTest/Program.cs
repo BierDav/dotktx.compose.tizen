@@ -15,12 +15,13 @@ using static Screen;
 /// ComposeSceneTest &lt;libtvscene.so, or - in process&gt; &lt;part&gt; [height of the frames, 1080] [directory for pictures, or rounds]
 ///   ui        uses kotlin/ComposeScene like a person with a remote; checks the pixels of DemoScreen.kt and how many frames it draws
 ///   memory    does so over and over; checks that native memory levels off
+///   keyboard  types into the text fields of KeyboardPage.kt through the host's part of it; hides and shows the app
 ///   contexts  loses the GL context, and draws again in a new one
 /// They are independent, so that they can run at the same time: under QEMU a frame takes long.
 /// </summary>
 internal static class Program
 {
-    private const int Count = 0, Animate = 1, Play = 2, Panel = 3, Dialog = 4, Nothing = 5;
+    private const int Count = 0, Animate = 1, Play = 2, Panel = 3, Dialog = 4, Keyboard = 5;
     private static readonly (int R, int G, int B) Red = Rgb(0xC03030), Green = Rgb(0x208040), Blue = Rgb(0x3050C0), Box = Rgb(0x404860), White = (255, 255, 255);
 
     private static readonly App Host = new();
@@ -42,13 +43,15 @@ internal static class Program
         _gl = new HeadlessGl();
         Console.WriteLine($".NET {Environment.Version}, {RuntimeInformation.ProcessArchitecture}, {_gl.Version}");
 
-        _scene = new NativeScene(Host, "/tmp", "/tmp", "de-AT");
+        _scene = new NativeScene(Host, "/tmp", "/tmp", "de-AT", new SceneDevice("Test TV", "Europe/Vienna", new byte[] { 1, 2, 3 }, 60));
         Host.StateChanged = _scene.SetPlayerState;
+        Host.TextInputs.StateChanged += _scene.SetTextInputState;
         switch (args[1])
         {
             case "ui": Ui(last); break;
             case "memory": Memory(last == null ? 10 : int.Parse(last)); break;
             case "contexts": Contexts(); break;
+            case "keyboard": Keys(last); break;
             default: throw new ArgumentException(args[1]);
         }
         foreach (var error in Host.Errors()) Check(error, false);
@@ -100,7 +103,7 @@ internal static class Program
         Press(RemoteKey.Enter);
         See();
         CheckBox("OK again", Count, Blue, focused: true);
-        foreach (var (key, box) in new[] { (RemoteKey.Right, Animate), (RemoteKey.Right, Play), (RemoteKey.Down, Nothing), (RemoteKey.Left, Dialog), (RemoteKey.Left, Panel), (RemoteKey.Up, Count) })
+        foreach (var (key, box) in new[] { (RemoteKey.Right, Animate), (RemoteKey.Right, Play), (RemoteKey.Down, Keyboard), (RemoteKey.Left, Dialog), (RemoteKey.Left, Panel), (RemoteKey.Up, Count) })
         {
             Check($"{key} is used", Press(key), quiet: true);
             See();
@@ -183,6 +186,139 @@ internal static class Program
         Check("no GL error", HeadlessGl.Error() == 0);
 
         _scene.Dispose();
+    }
+
+    private static void Keys(string? pictures)
+    {
+        Start();
+        foreach (var key in new[] { RemoteKey.Down, RemoteKey.Right, RemoteKey.Right, RemoteKey.Enter }) Press(key);
+        See();
+        Pixel("the page with the text fields opens", 940, 20, Rgb(0x143020));
+        Said("the scene knows the TV", s => s.StartsWith("TV: Test TV;  zone Europe/Vienna, UTC offset 60 min;  key: 3 bytes"));
+        CheckField("the first one has the focus", 0);
+        Check("the focus alone does not open the keyboard", !Host.TextInputs.IsOpen);
+
+        // ---- type, and the action ----
+        Remote("Return");
+        Check("OK does", Host.TextInputs.IsOpen && Host.Field is { Shown: true, Opened: { Layout: TextLayout.Url, Action: TextAction.Go, Text: "", SelectionStart: 0 } });
+        Host.Field!.Type("quay.io/ä😀");
+        Settle();
+        Said("what is typed arrives", s => s == "address is [quay.io/ä😀]");
+        See();
+        Save(pictures, "7-typed");
+        var ink = Ink(192, 82, 150, 30);
+        Check($"... and is drawn ({ink:0.0} % ink)", ink > 3);
+        Host.Field.MoveTo(7);
+        Settle();
+        Host.Field.Type(":8080");
+        Settle();
+        Said("the cursor moves with the keyboard's", s => s == "address is [quay.io:8080/ä😀]");
+        Host.Field.TypeLate("!");
+        Remote("Return");
+        Said("the action gets the newest text", s => s == "address go [quay.io:8080/ä😀!]");
+        Check("... and closes the keyboard", !Host.TextInputs.IsOpen && !Host.Field.Shown);
+
+        // ---- Back closes the keyboard, not the page ----
+        Remote("Return");
+        Check("OK opens it again, with the text and the cursor at its end", Host.Field is { Shown: true, Opened: { Text: "quay.io:8080/ä😀!", SelectionStart: 17, SelectionEnd: 17 } });
+        Remote("XF86Back");
+        See();
+        Check("Back closes the keyboard", !Host.TextInputs.IsOpen && !Host.Field.Shown);
+        CheckField("... and nothing else", 0);
+
+        // ---- arrows ----
+        foreach (var (key, field) in new[] { ("Down", 1), ("Down", 2), ("Up", 1), ("Up", 0), ("Down", 1), ("Down", 2) })
+        {
+            Remote(key);
+            See();
+            CheckField($"{key} moves to field {field}", field);
+        }
+        Check("... without the keyboard", !Host.TextInputs.IsOpen);
+
+        // ---- Next, and a field that refuses ----
+        Remote("Return");
+        Check("a password", Host.Field.Opened is { Layout: TextLayout.Password, Action: TextAction.Next, Text: "" });
+        Host.Field.Type("geheim");
+        Settle();
+        Said("it is typed", s => s == "password is [6 characters]");
+        Remote("Return");
+        Frames(20);
+        See();
+        CheckField("Next moves on", 3);
+        Check("... and the keyboard comes along", Host.Field is { Shown: true, Opened: { Layout: TextLayout.Number, Action: TextAction.Done, Text: "" } });
+        Host.Field.Type("12");
+        Settle();
+        Said("the next field gets what is typed", s => s == "number is [12]");
+        Host.Field.Type("x");
+        Settle();
+        Said("a letter is refused", s => s == "number refused [12x]");
+        Frames(20);
+        Check($"... and the keyboard gets the field's text back: {Host.Field.Value}", Host.Field.Value == ("12", 2, 2));
+        Host.Field.Backspace();
+        Settle();
+        Said("typing goes on from there", s => s == "number is [1]");
+        Check("the keyboard is still open", Host.Field.Shown);
+
+        // ---- the app is hidden ----
+        FromElsewhere(AppEvent.Hidden);
+        Said("the UI hears that the app is hidden, without a frame", s => s == "paused");
+        FromElsewhere(AppEvent.LowMemory);
+        Said("... and of low memory", s => s == "low memory");
+        FromElsewhere(AppEvent.Shown);
+        Said("... and that it shows again", s => s == "resumed");
+        Check("then a frame is drawn", Frame());
+        Settle();
+        Remote("Return");
+        Said("the keyboard still works", s => s == "number done [1]");
+        Check("Done closes it", !Host.TextInputs.IsOpen);
+
+        // ---- leaving ----
+        Remote("XF86Back");
+        See();
+        Save(pictures, "8-closed");
+        CheckBoxes("Back closes the page, the focus is back", Keyboard, Red);
+        Press(RemoteKey.Enter);
+        Remote("Return");
+        Check("open once more", Host.TextInputs.IsOpen);
+        _scene.Dispose();
+        Host.RunWork();
+        Check("disposing the scene closes the keyboard", !Host.TextInputs.IsOpen && !Host.Field.Shown);
+        Check("no GL error", HeadlessGl.Error() == 0);
+    }
+
+    /// <summary>A key as the TV's window gets it: the host decides whether the scene or the keyboard's text field is to have it.</summary>
+    private static void Remote(string name)
+    {
+        var key = name switch { "Return" => RemoteKey.Enter, "XF86Back" => RemoteKey.Back, "Up" => RemoteKey.Up, "Down" => RemoteKey.Down, _ => throw new ArgumentException(name) };
+        foreach (var down in new[] { true, false })
+        {
+            if (Host.TextInputs.IsForScene(name, down, _time / 1_000_000)) Send(key, down ? RemoteKeyAction.Down : RemoteKeyAction.Up);
+            else Host.Field!.Send(name, down);
+            Settle();
+        }
+    }
+
+    /// <summary>As the app's main thread tells it, which is not the one that draws.</summary>
+    private static void FromElsewhere(AppEvent e)
+    {
+        var thread = new Thread(() => _scene.AppEvent(e));
+        thread.Start();
+        thread.Join();
+    }
+
+    private static void Said(string what, Func<string, bool> right)
+    {
+        const string prefix = "keyboard page: ";
+        var said = Host.Logged(prefix)[prefix.Length..];
+        Check(right(said) ? what : $"{what}: it says \"{said}\"", right(said));
+    }
+
+    /// <summary>The white line of 3 dp inside the edge of the one with the focus.</summary>
+    private static void CheckField(string what, int focused)
+    {
+        var before = Failures;
+        for (var field = 0; field < 4; field++) Pixel($"{what}: field {field}", 179.5f, 72 + 60 * field + 24, field == focused ? White : Rgb(0x204838), quiet: true);
+        Check(what, Failures == before);
     }
 
     private static void Memory(int rounds)
@@ -424,6 +560,7 @@ internal static class Program
 
         public App()
         {
+            TextInputs = new TextInput(() => Field = new FakeTextField());
             _bridge = new PlayerBridge(() => { var b = new FakeMediaBackend(); _backends.Add(b); return b; }, w => Log(2, w));
             _bridge.StateChanged += s =>
             {
@@ -433,6 +570,9 @@ internal static class Program
         }
 
         public Action<ScenePlayerState>? StateChanged;
+        /// <summary>The host's own, on a keyboard that the test types on.</summary>
+        public readonly TextInput TextInputs;
+        public FakeTextField? Field;
         public long Position;
         public VideoRect Video;
 
@@ -484,6 +624,7 @@ internal static class Program
         public void Exit() { }
         public void OpenBrowser(string url) { }
         public void Player(PlayerCommand command) => Later(() => _bridge.Execute(command));
+        public void TextInput(TextInputRequest request) => Later(() => TextInputs.Execute(request));
         public void SetVideoRect(VideoRect rect) => Later(() => _bridge.SetVideoRect(Video = rect));
         public void Dispose() => _bridge.Dispose();
     }

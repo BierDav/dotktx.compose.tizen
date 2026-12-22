@@ -16,6 +16,7 @@ import org.jetbrains.skia.impl.RefCnt
 import tvscene.SceneEnvironment
 import tvscene.SceneKey
 import tvscene.ScenePlayerState
+import tvscene.SceneTextInputState
 import tvscene.TvScene
 
 private const val GL_SAMPLES = 0x80A9
@@ -109,6 +110,10 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
     private fun logObjects() = env.host.log(1, "skia objects: ${NativeReleaseQueue.liveCount} alive")
 
     override fun playerState(state: ScenePlayerState) = content.playerState(state)
+
+    override fun textInput(state: SceneTextInputState) = content.textInput(state)
+
+    override fun appEvent(event: Int) = content.appEvent(event)
 
     override fun dispose() {
         // Without its GL context Skia must not call GL any more, not even to free things.

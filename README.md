@@ -23,7 +23,7 @@ remote and the video player, and drives that library through a C ABI: [`native/i
 | `native/armel/` | native libraries bundled into the TPK's `lib/`; soft-float (armel), glibc 2.30 or older |
 | `kotlin/SceneApi/`, `kotlin/SceneLib/` | what a scene in Kotlin implements (`TvScene`), and the project that makes `libtvscene.so` from it |
 | `kotlin/SkiaScene/` | a scene that draws with Skia through skiko's Kotlin bindings; a real UI replaces its `SkiaContent` |
-| `kotlin/ComposeScene/` | a Compose UI as such a content (`ComposeContent`), with focus, a dialog, animations and a video |
+| `kotlin/ComposeScene/` | a Compose UI as such a content (`ComposeContent`), with focus, a dialog, text fields on the TV's keyboard, animations and a video |
 | `kotlin/PerfScene/` | a home screen with rows of posters, and a 30-second scroll test that measures it |
 | `kotlin/DemoScene/` | a scene with a composition but without Skia |
 | `samples/AotProbe/`, `samples/SkiaScene/`, `samples/ComposeScene/`, `samples/PerfScene/` | TPKs that try the Kotlin library, the Skia scene and the Compose UI on a TV, and measure the last |
@@ -45,8 +45,12 @@ remote and the video player, and drives that library through a C ABI: [`native/i
   the framebuffer to draw into, the size, and a function loader (GLES, then EGL, then `eglGetProcAddress`). Density is
   pixels per dp, with 960 dp across the screen (2.0 on a 1080p TV), as Quay's TV mode lays out.
 - **`libtvscene.so`.** If the TPK ships one, `NativeScene` is that scene and calls the library. What the scene asks for
-  (exit, a page in the TV's browser, player commands, where the video shows) can come from any thread; `SceneServices`
-  does it on the UI thread, in order. Player states go the other way: the newest one is delivered before the next frame.
+  (exit, a page in the TV's browser, the TV's keyboard, player commands, where the video shows) can come from any thread;
+  `SceneServices` does it on the UI thread, in order. Player states go the other way: the newest one is delivered before
+  the next frame. The scene also hears when the app is hidden, shown or short of memory (`NativeScene.AppEvent`), and gets
+  the TV's name, time zone and a key for what it stores (`TizenDevice`) when it is made.
+- **Keyboard.** `TextInput` runs one session at a time on an invisible NUI `TextField`, which brings up the TV's keyboard,
+  and decides whether a key belongs to the keyboard or the scene.
 - **Remote.** `Window.KeyEvent` delivers arrows, Enter (`Return`) and Back (`XF86Back`); media, colour and digit keys are
   grabbed with `ecore_wl2_window_keygrab_set` (what DALi's KeyGrab and the web `tvinputdevice.registerKey` use), with the
   `tv.inputdevice` privilege. Tizen key names become a host-agnostic `RemoteKeyEvent` (`RemoteKey`, Down/Up, repeat, the
@@ -73,7 +77,7 @@ The tests need only a .NET SDK, and zig for the stub:
 
 ```bash
 native/stub/build.sh native/stub/out/x64 x64
-dotnet run --project tests/SceneAbiTest -- "$PWD/native/stub/out/x64/libtvscene.so"
+dotnet run --project tests/SceneAbiTest -- "$PWD/native/stub/out/x64/libtvscene.so" 3   # the ABI version it must have
 ```
 
 The package is signed only with the Tizen SDK's default developer certificate, which a retail Samsung TV does not

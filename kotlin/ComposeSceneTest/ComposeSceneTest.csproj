@@ -12,7 +12,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../SkiaSceneTest/HeadlessGl.cs;../SkiaSceneTest/Screen.cs;../../src/QuayTv/Host/PlayerBridge.cs" />
+    <Compile Include="../SkiaSceneTest/HeadlessGl.cs;../SkiaSceneTest/Screen.cs;../../src/QuayTv/Host/PlayerBridge.cs;../../src/QuayTv/Host/TextInput.cs;../../tests/SceneAbiTest/FakeTextField.cs" />
     <ProjectReference Include="../../src/DotKtX.Compose.Tizen.Player.Core/DotKtX.Compose.Tizen.Player.Core.csproj" />
   </ItemGroup>
   <ItemGroup Condition="'$(KotlinDir)' == ''">

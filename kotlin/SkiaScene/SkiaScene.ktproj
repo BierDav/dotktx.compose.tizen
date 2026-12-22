@@ -6,7 +6,7 @@
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <DotKtKotcOptions>-opt-in=org.jetbrains.skiko.InternalSkikoApi</DotKtKotcOptions>
     <!-- From BierDav/dotktx.compose, release ci-clr-compose-ui, put into ../packages (see NuGet.config). -->
-    <SkikoVersion Condition="'$(SkikoVersion)' == ''">0.2.0-bierdav.82</SkikoVersion>
+    <SkikoVersion Condition="'$(SkikoVersion)' == ''">0.2.0-bierdav.89</SkikoVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SceneApi/SceneApi.ktproj" />
