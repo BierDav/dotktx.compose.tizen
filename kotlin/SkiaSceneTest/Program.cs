@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 using DotKtX.Compose.Tizen.Host;
 
 /// <summary>
-/// SkiaSceneTest &lt;libtvscene.so&gt; &lt;frames for the leak check&gt; [directory for pictures]
+/// SkiaSceneTest &lt;libtvscene.so&gt; &lt;frames for the leak check&gt; [directory for pictures] [height of those frames, 1080]
 /// Drives kotlin/SkiaScene through the host's own <see cref="NativeScene"/>, and checks the pixels of DemoContent.kt.
 /// The library must be built with CountSkiaObjects=true.
 /// </summary>
@@ -33,6 +33,7 @@ internal static class Program
         NativeLibrary.SetDllImportResolver(typeof(NativeScene).Assembly, (_, _, _) => NativeLibrary.Load(Path.GetFullPath(args[0])));
         var frames = int.Parse(args[1]);
         var pictures = args.Length > 2 ? args[2] : null;
+        var height = args.Length > 3 ? int.Parse(args[3]) : 1080;
         var gl = new HeadlessGl();
         Console.WriteLine($".NET {Environment.Version}, {RuntimeInformation.ProcessArchitecture}, {gl.Version}");
 
@@ -80,15 +81,16 @@ internal static class Program
         Save(pictures, "resized");
         CheckPicture("resized to 1280x720", circleX: 160);
         CheckHole("the video shows through after the resize", 800, 80, 400, 225);
-        scene.Init(HeadlessGl.Info(framebuffer, 1920, 1080), 2f);
         Check("no GL error", HeadlessGl.Error() == 0);
 
         // ---- leaks and cost ----
-        Run(scene, gl, framebuffer, Math.Min(300, frames)); // caches fill
+        var load = HeadlessGl.Info(gl.MakeFramebuffer(height * 16 / 9, height), height * 16 / 9, height);
+        scene.Init(load, height / 540f);
+        Run(scene, gl, load, Math.Min(300, frames)); // caches fill
         var (objectsBefore, usedBefore, glBefore) = Alive(scene);
         var host = GC.GetAllocatedBytesForCurrentThread();
         clock.Restart();
-        Run(scene, gl, framebuffer, frames);
+        Run(scene, gl, load, frames);
         var time = clock.Elapsed.TotalMilliseconds;
         host = (GC.GetAllocatedBytesForCurrentThread() - host) / frames;
         var (objectsAfter, usedAfter, glAfter) = Alive(scene);
@@ -96,7 +98,7 @@ internal static class Program
         Console.WriteLine($"     {objectsAfter.Text}");
         Check($"no GL object leaks: {glAfter}", glBefore == glAfter);
         Check($"native heap: {usedBefore / 1024} KB before, {usedAfter / 1024} KB after, {(usedAfter - usedBefore) / frames} bytes per frame", (usedAfter - usedBefore) / frames < 100);
-        lock (Log) Console.WriteLine("cost: " + Log.Last(l => l.Contains("allocated per frame")) + $"; in this .NET {host} bytes; {time / frames:0.00} ms per frame with GL");
+        lock (Log) Console.WriteLine("cost: " + Log.Last(l => l.Contains("allocated per frame")) + $"; in this .NET {host} bytes; {time / frames:0.00} ms per frame of {height} lines with GL");
 
         // ---- the context goes away ----
         scene.Dispose();
@@ -128,17 +130,17 @@ internal static class Program
         return _failures == 0 ? 0 : 1;
     }
 
-    private static void Run(NativeScene scene, HeadlessGl gl, int framebuffer, int frames)
+    private static void Run(NativeScene scene, HeadlessGl gl, GlContextInfo info, int frames)
     {
-        var info = HeadlessGl.Info(framebuffer, 1920, 1080);
         for (var i = 0; i < frames; i++)
         {
-            if (i % 50 == 0) gl.Disturb(framebuffer);
+            if (i % 50 == 0) gl.Disturb((int)info.Framebuffer);
             // Collections in both runtimes happen by themselves; the wrappers must survive them.
             if (i % 500 == 0) GC.Collect();
             scene.Render(info, 10 * Second + i * 16_666_667L);
+            // As a host's swap would: otherwise llvmpipe queues frames, up to hundreds of MB.
+            HeadlessGl.Finish();
         }
-        HeadlessGl.Finish();
     }
 
     private static ((int Alive, long Created, string Text), long, string) Alive(NativeScene scene)
