@@ -119,7 +119,9 @@ jobs:
       - name: What the native builds need
         if: ${{ !cancelled() }}
         run: |
-          dotnet run --project samples/kotlin-hello/AotRoots -- out/playertest out/playertest-roots.rd.xml >/dev/null
+          # Our own assemblies by name, for their enums and value classes; not the libraries (AotRoots' README).
+          dotnet run --project samples/kotlin-hello/AotRoots -- out/playertest out/playertest-roots.rd.xml \
+            PlayerTest SceneApi DotKtX.Compose.Tizen.Player.Kt DotKtX.Nucleus.MediaEngine DotKtX.Nucleus.MediaPlayer
           dotnet build tests/PlayerSceneTest -c Release -o out/player-scene-test
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
