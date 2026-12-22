@@ -2,10 +2,11 @@
   <!-- Publishes for linux-armel (Tizen TVs: ARMv7, soft-float calling convention). .NET has no such RID for
        NativeAOT, so this builds as linux-arm and swaps the three things that differ:
          1. ilc gets targetarch armel (as it does for linux-bionic-arm);
-         2. the native static libraries come from ArmelPackDir (built by nativeaot-armel-pack.yml), the
+         2. the native static libraries come from ArmelPackDir (built by .github/workflows/nativeaot-armel.yml,
+            release ci-nativeaot-armel), the
             managed ones still from the linux-arm pack;
          3. the linker targets gnueabi with the Tizen root file system.
-       Use: dotnet publish -r linux-arm -p:Armel=true -p:ArmelPackDir=... -p:SysRoot=/crossrootfs/armel -->
+       Use: dotnet publish -r linux-arm -p:Armel=true -p:ArmelPackDir=... -p:SysRoot=... (made by eng/tizen-rootfs.py) -->
   <PropertyGroup>
     <LinkerFlavor>lld</LinkerFlavor>
     <CompressSymbols>false</CompressSymbols>

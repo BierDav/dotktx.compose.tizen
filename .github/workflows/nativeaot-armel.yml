@@ -302,6 +302,27 @@ jobs:
           code=0; $Q$N/corerun -c $N $D/HelloAot.Harness.dll $A >log.txt 2>&1 || code=$?
           tail -150 log.txt | cut -c1-300; echo "exit code $code"; exit $code
 
+  # For other branches and repositories: the static libraries to link with, and libtvscene.so.
+  publish:
+    needs: [armel]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: a }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          for v in 10.0.16 11.0.1; do
+            mkdir pack-$v && cp a/armel-$v-*/* pack-$v/ && tar -czf nativeaot-linux-armel-$v.tar.gz -C pack-$v .
+          done
+          cp a/so-scene-11.0.1/libtvscene.so libtvscene.so
+          put() {
+            gh release view $1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create $1 -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "$2" --notes "$3"
+            gh release edit $1 -R "$GITHUB_REPOSITORY" --title "$2" --notes "$3"
+            gh release upload $1 -R "$GITHUB_REPOSITORY" --clobber "${@:4}"
+          }
+          put ci-nativeaot-armel "NativeAOT for linux-armel" "The native static libraries of .NET NativeAOT, built for soft-float ARM against Tizen 9.0 (glibc 2.30). ArmelPackDir of samples/kotlin-hello/HelloAot/NativeAotArmel.targets on the branch clr/aot; docs/clr-notes.md there explains it. Rolling build." nativeaot-linux-armel-*.tar.gz
+          put ci-clr-tvscene "libtvscene.so" "kotlin/DemoScene on the branch clr/aot: native/include/tvscene.h in Kotlin with NativeAOT, for Tizen 9.0 TVs (soft-float ARM, glibc 2.30). Rolling build. Not tried on a TV." libtvscene.so
+
   # samples/AotProbe: the same on a real TV.
   tpk:
     needs: [armel]
