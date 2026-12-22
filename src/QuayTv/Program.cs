@@ -1,3 +1,5 @@
+using System;
+using System.Globalization;
 using DotKtX.Compose.Tizen.Host;
 using DotKtX.Compose.Tizen.TestScene;
 using Tizen.NUI;
@@ -12,16 +14,34 @@ internal sealed class Program : NUIApplication
     {
         base.OnCreate();
         NativeLibraries.Install();
-        var skiko = NativeLibraries.ProbeSkiko();
-        Log.Info(skiko);
-
-        // Until the DotKt-compiled Compose scene implements IComposeSceneHost, a SkiaSharp test scene
-        // proves the GL surface and the remote.
-        _host = new ComposeHost(Window.Default, new SkiaTestScene(skiko), key =>
+        _host = new ComposeHost(Window.Default, CreateScene(), key =>
         {
             if (key.Action == RemoteKeyAction.Up && (key.Key == RemoteKey.Back || key.Key == RemoteKey.Exit)) Exit();
             return true;
         });
+    }
+
+    /// <summary>The scene library if the TPK ships one (the Kotlin UI, or native/stub), else the SkiaSharp test scene.</summary>
+    private IComposeSceneHost CreateScene()
+    {
+        if (NativeLibraries.Ships("tvscene"))
+        {
+            try
+            {
+                var services = new SceneServices(null, Exit);
+                var dirs = Current.DirectoryInfo;
+                var scene = new NativeScene(services, dirs.Data.TrimEnd('/'), dirs.Cache.TrimEnd('/'), CultureInfo.CurrentUICulture.Name);
+                services.PlayerStateChanged += scene.SetPlayerState;
+                return scene;
+            }
+            catch (Exception e)
+            {
+                Log.Error($"libtvscene.so is unusable: {e}");
+            }
+        }
+        var skiko = NativeLibraries.ProbeSkiko();
+        Log.Info(skiko);
+        return new SkiaTestScene(skiko);
     }
 
     protected override void OnTerminate()

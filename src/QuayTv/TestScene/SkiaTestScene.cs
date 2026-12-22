@@ -25,7 +25,7 @@ public sealed class SkiaTestScene : IComposeSceneHost
 
     public SkiaTestScene(string skikoStatus) => _skikoStatus = skikoStatus;
 
-    public void Init(int width, int height, float density)
+    public void Init(in GlContextInfo gl, float density)
     {
         _density = density;
     }

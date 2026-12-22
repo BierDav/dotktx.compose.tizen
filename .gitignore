@@ -2,3 +2,4 @@ bin/
 obj/
 out/
 native/armel/*.so
+native/stub/out/

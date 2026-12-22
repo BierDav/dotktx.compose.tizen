@@ -1,0 +1,150 @@
+using System;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace DotKtX.Compose.Tizen.Host;
+
+/// <summary>native/include/tvscene.h in C#, member for member. The header has the documentation and the rules.</summary>
+internal static unsafe class NativeSceneAbi
+{
+    public const uint Version = 1;
+    private const string Library = "tvscene";
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PlayerCommand
+    {
+        public uint StructSize;
+        public int Type;
+        public long PositionMs;
+        public int RequestId;
+        public int Track;
+        public float Value;
+        public int Flag;
+        public byte* Url;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct VideoRect
+    {
+        public uint StructSize;
+        public int Mode;
+        public int X, Y, Width, Height;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HostCallbacks
+    {
+        public uint StructSize;
+        public uint Reserved;
+        public IntPtr Ctx;
+        public delegate* unmanaged[Cdecl]<IntPtr, int, byte*, void> Log;
+        public delegate* unmanaged[Cdecl]<IntPtr, void> Exit;
+        public delegate* unmanaged[Cdecl]<IntPtr, byte*, void> OpenBrowser;
+        public delegate* unmanaged[Cdecl]<IntPtr, PlayerCommand*, void> PlayerCommand;
+        public delegate* unmanaged[Cdecl]<IntPtr, VideoRect*, void> VideoRect;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct InitParams
+    {
+        public uint StructSize;
+        public uint AbiVersion;
+        public int Width, Height;
+        public float Density;
+        public uint Reserved;
+        public IntPtr GetProcAddress;
+        public HostCallbacks* Callbacks;
+        public byte* DataDir;
+        public byte* CacheDir;
+        public byte* Locale;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ResizeParams
+    {
+        public uint StructSize;
+        public int Width, Height;
+        public float Density;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FrameParams
+    {
+        public uint StructSize;
+        public uint Framebuffer;
+        public int Width, Height;
+        public long TimeNanos;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KeyEvent
+    {
+        public uint StructSize;
+        public int Key;
+        public int Action;
+        public int IsRepeat;
+        public long TimeMillis;
+        public byte* PlatformName;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Track
+    {
+        public int Index;
+        public uint Reserved;
+        public byte* Language;
+        public byte* Label;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PlayerState
+    {
+        public uint StructSize;
+        public int RequestId;
+        public int Phase;
+        public int PlayWhenReady;
+        public int Buffering;
+        public int VideoWidth, VideoHeight;
+        public int SelectedAudio;
+        public int SelectedSubtitle;
+        public float Volume;
+        public float Rate;
+        public uint Reserved;
+        public long PositionMs;
+        public long DurationMs;
+        public Track* AudioTracks;
+        public Track* SubtitleTracks;
+        public int AudioTrackCount;
+        public int SubtitleTrackCount;
+        public byte* Cue;
+        public byte* Error;
+    }
+
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern uint tvs_abi_version();
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_init(InitParams* p, IntPtr* scene);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_resize(IntPtr scene, ResizeParams* p);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_frame(IntPtr scene, FrameParams* p);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_key_event_received(IntPtr scene, KeyEvent* e);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_player_state_changed(IntPtr scene, PlayerState* s);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern void tvs_dispose(IntPtr scene);
+
+    /// <summary>The sizes the header asserts, on 32 and 64 bits.</summary>
+    public static void CheckLayout()
+    {
+        Check<PlayerCommand>(40, 40);
+        Check<VideoRect>(24, 24);
+        Check<HostCallbacks>(32, 56);
+        Check<InitParams>(44, 64);
+        Check<ResizeParams>(16, 16);
+        Check<FrameParams>(24, 24);
+        Check<KeyEvent>(32, 32);
+        Check<Track>(16, 24);
+        Check<PlayerState>(88, 104);
+    }
+
+    private static void Check<T>(int size32, int size64) where T : unmanaged
+    {
+        var want = IntPtr.Size == 4 ? size32 : size64;
+        if (Unsafe.SizeOf<T>() != want) throw new InvalidOperationException($"{typeof(T).Name} is {Unsafe.SizeOf<T>()} bytes, tvscene.h says {want}");
+    }
+}

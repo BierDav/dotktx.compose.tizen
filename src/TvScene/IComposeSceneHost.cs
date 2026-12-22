@@ -3,17 +3,17 @@ using System;
 namespace DotKtX.Compose.Tizen.Host;
 
 /// <summary>
-/// What a Compose scene (the DotKt-compiled DotKtX.Compose.Ui scene, or the SkiaSharp test scene)
+/// What a Compose scene (<see cref="NativeScene"/> for libtvscene.so, or the SkiaSharp test scene)
 /// implements to be hosted on a Tizen TV. The host calls every member on the GL thread, one at a
 /// time, with the window's EGL context current.
 /// </summary>
 public interface IComposeSceneHost
 {
-    /// <summary>Called once the GL context exists, and again whenever the surface is resized.</summary>
-    /// <param name="width">surface width in pixels</param>
-    /// <param name="height">surface height in pixels</param>
+    /// <summary>Called once the GL context exists, and again whenever the surface is resized. After a
+    /// <see cref="Dispose"/> it starts over, with a new context.</summary>
+    /// <param name="gl">the context, and the surface's size in pixels</param>
     /// <param name="density">pixels per dp (a 1080p TV lays out 960 dp, so 2.0)</param>
-    void Init(int width, int height, float density);
+    void Init(in GlContextInfo gl, float density);
 
     /// <summary>Draws one frame into <see cref="GlContextInfo.Framebuffer"/>.</summary>
     /// <param name="gl">the current context and target framebuffer</param>
@@ -47,13 +47,15 @@ public readonly struct GlContextInfo
     public uint Framebuffer { get; }
     public int Width { get; }
     public int Height { get; }
-    /// <summary>Native pointer to <c>eglGetProcAddress</c>, for skiko's/Skia's GL interface.</summary>
+    /// <summary>Native <c>void *(*)(const char *name)</c> that finds any GLES or EGL function, for skiko's/Skia's GL
+    /// interface (tvs_get_proc_address in tvscene.h).</summary>
     public IntPtr GetProcAddress { get; }
 }
 
 public enum RemoteKeyAction { Down, Up }
 
-/// <summary>Host-agnostic keys: what a TV remote has, independent of Tizen's key names.</summary>
+/// <summary>Host-agnostic keys: what a TV remote has, independent of Tizen's key names. The numbers are those of
+/// tvs_key in tvscene.h.</summary>
 public enum RemoteKey
 {
     Unknown = 0,

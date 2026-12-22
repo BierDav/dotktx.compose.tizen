@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using Tizen.NUI;
 using Tizen.NUI.BaseComponents;
 
@@ -30,7 +29,6 @@ public sealed class ComposeHost : IDisposable
     private int _width, _height;
     private volatile bool _sizeChanged = true;
     private bool _initialized;
-    private IntPtr _getProcAddress;
 
     /// <param name="unhandledKey">called on the UI thread for keys the scene did not take (e.g. Back on the start screen)</param>
     public ComposeHost(Window window, IComposeSceneHost scene, Func<RemoteKeyEvent, bool>? unhandledKey = null)
@@ -68,10 +66,8 @@ public sealed class ComposeHost : IDisposable
 
     private void OnWindowKey(object? sender, Window.KeyEventArgs e)
     {
-        var ev = RemoteKeys.Convert(e.Key, ref _lastDown);
-        _keys.Enqueue(ev);
-        // Back must be decided on the UI thread when the scene can't take it (leaving the app); the
-        // scene sees it first on the next frame, and reports back through BackUnhandled.
+        // The scene sees the key first, before its next frame; what it leaves comes back through DrainUnhandled.
+        _keys.Enqueue(RemoteKeys.Convert(e.Key, ref _lastDown));
     }
 
     /// <summary>Set by the GL thread when the scene did not consume a key; drained on the UI thread.</summary>
@@ -79,15 +75,7 @@ public sealed class ComposeHost : IDisposable
 
     private void OnGlInit()
     {
-        try
-        {
-            _getProcAddress = NativeLibrary.GetExport(NativeLibrary.Load("libEGL.so.1"), "eglGetProcAddress");
-        }
-        catch
-        {
-            try { _getProcAddress = NativeLibrary.GetExport(NativeLibrary.Load("libEGL.so"), "eglGetProcAddress"); }
-            catch (Exception e) { Log.Error($"no eglGetProcAddress: {e.Message}"); }
-        }
+        _sizeChanged = true; // a new context: the scene starts over
         Log.Info("GL init");
     }
 
@@ -102,12 +90,15 @@ public sealed class ComposeHost : IDisposable
     {
         try
         {
+            var gl = new GlContextInfo(
+                Native.eglGetCurrentDisplay(), Native.eglGetCurrentContext(), Native.CurrentFramebuffer(),
+                _width, _height, GlFunctions.Loader);
             if (_sizeChanged)
             {
                 _sizeChanged = false;
-                _scene.Init(_width, _height, DensityFor(_width));
+                _scene.Init(gl, DensityFor(gl.Width));
                 _initialized = true;
-                Log.Info($"scene init {_width}x{_height} density {DensityFor(_width)}");
+                Log.Info($"scene init {gl.Width}x{gl.Height} density {DensityFor(gl.Width)}");
             }
             while (_keys.TryDequeue(out var key))
             {
@@ -118,9 +109,6 @@ public sealed class ComposeHost : IDisposable
                 // Hand unhandled keys back to the UI thread (NUI objects aren't thread-safe).
                 global::Tizen.Applications.CoreApplication.Post(DrainUnhandled);
             }
-            var gl = new GlContextInfo(
-                Native.eglGetCurrentDisplay(), Native.eglGetCurrentContext(), Native.CurrentFramebuffer(),
-                _width, _height, _getProcAddress);
             var nanos = (long)(_clock.ElapsedTicks * (1_000_000_000.0 / Stopwatch.Frequency));
             return _scene.Render(gl, nanos) ? 1 : 0;
         }
