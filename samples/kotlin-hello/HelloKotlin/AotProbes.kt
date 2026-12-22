@@ -66,6 +66,22 @@ object AotProbes {
                 .sortedWith(compareBy<Card> { it.suit }.thenByDescending { it.rank })
                 .joinToString { "${it.suit}${it.rank}" }
         },
+        "sortWith" to {
+            val ints = arrayOf(3, 1, 2)
+            ints.sortWith(compareByDescending { it })
+            val longs = listOf(3L, 1L, 2L).sortedWith(compareBy { -it })
+            val words = arrayOf("b", "a", "c")
+            words.sortWith(reverseOrder())
+            val doubles = mutableListOf(2.5, 0.5).apply { sortBy { it } }
+            "${ints.toList()} $longs ${words.toList()} $doubles ${listOf('b', 'a').sortedDescending()}"
+        },
+        "map delegates" to {
+            val from = mapOf("count" to 3, "ratio" to 0.5, "label" to "x")
+            val count: Int by from
+            val ratio: Double by from
+            val label: String by from
+            "$count $ratio $label"
+        },
         "enums" to { "${Suit.entries} ${Suit.valueOf("HEARTS").ordinal} ${enumValues<Suit>().size}" },
         "reified" to {
             "${nameOf<Card>()} ${nameOf<Int>()} ${nameOf<String>()} ${countOf<Int>(listOf(1, "a", 2, 3L))} " +
