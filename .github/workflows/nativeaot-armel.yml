@@ -113,7 +113,9 @@ jobs:
       - run: dotnet build samples/kotlin-hello/HelloAot.Harness -c Release -o out/harness
       - run: dotnet run --project samples/kotlin-hello/AotRoots -- out/net10 out/roots.rd.xml HelloKotlin
       # libtvscene.so (native/include/tvscene.h) in Kotlin, and its tests.
-      - run: |
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          eng/fetch-packages.sh sdk
           dotnet build kotlin/DemoScene -c Release -o out/scene
           dotnet run --project samples/kotlin-hello/AotRoots -- out/scene out/scene-roots.rd.xml DemoScene
           dotnet build tests/SceneAbiTest -c Release -o out/scene-abi-test

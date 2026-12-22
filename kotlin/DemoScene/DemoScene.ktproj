@@ -7,7 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SceneApi/SceneApi.ktproj" />
-    <PackageReference Include="DotKtX.AndroidX.Compose.Runtime" Version="[0.1.6]" />
-    <PackageReference Include="DotKtX.Coroutines" Version="[0.9.19]" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Runtime" Version="[$(DotKtXComposeRuntimeVersion)]" />
+    <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
   </ItemGroup>
 </Project>

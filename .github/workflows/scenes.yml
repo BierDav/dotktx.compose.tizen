@@ -38,10 +38,7 @@ jobs:
         with: { dotnet-version: 10.0.x }
       # Kept in a release of our own: the bindings' release only has their newest version.
       - env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          cd kotlin/packages
-          gh release download ci-clr-scene-deps-89 -R $GITHUB_REPOSITORY
-          sha256sum -c --quiet SHA256SUMS
+        run: eng/fetch-packages.sh all
       - run: |
           s=${{ matrix.scene }}
           dotnet build kotlin/${s}Scene -c Release -o out/$s
@@ -58,7 +55,7 @@ jobs:
           if [ $s = Perf ]; then
             # The posters are fixed, so that the scroll test's results compare.
             tar -xzf kotlin/packages/posters.tar.gz -C out/resources/Perf
-            echo "$(git log -1 --format=%h), Compose $(ls kotlin/packages | sed -n 's/^DotKtX.AndroidX.Compose.Ui.\([0-9].*\).nupkg$/\1/p')" > out/resources/Perf/build.txt
+            echo "$(git log -1 --format=%h), DotKt $(sed -nE 's/.*"DotKt.Sdk": "(.*)".*/\1/p' kotlin/global.json), Compose $(ls kotlin/packages | sed -n 's/^DotKtX.AndroidX.Compose.Ui.\([0-9].*\).nupkg$/\1/p')" > out/resources/Perf/build.txt
             cat out/resources/Perf/build.txt
           fi
           dotnet build kotlin/${s}SceneTest -c Release -o out/${s}Test
@@ -290,6 +287,12 @@ jobs:
           # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
           sudo chown -R "$USER" "$DOTNET_ROOT"
           bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+      - name: Give the second performance build a name of its own
+        if: matrix.scene == 'Perf'
+        # So that a TV can have it beside the first one (release ci-clr-perf-scene, DotKt 0.9.41), to compare them.
+        run: |
+          sed -i 's/org\.bierdav\.perfscene/org.bierdav.perfscene2/; s/>Perf Scene</>Perf Scene 2</' samples/PerfScene/tizen-manifest.xml
+          grep -c 'perfscene2' samples/PerfScene/tizen-manifest.xml | grep -qx 2 && grep -q '>Perf Scene 2<' samples/PerfScene/tizen-manifest.xml
       - working-directory: "samples/${{ matrix.scene }}Scene"
         run: dotnet build $APP.csproj -c Release
       - name: Check the TPK
