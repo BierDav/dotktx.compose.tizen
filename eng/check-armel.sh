@@ -22,4 +22,6 @@ d = open(sys.argv[1], "rb").read()
 print(sum(d.count(struct.pack("<I", a)) for a in (0xffff0fc0, 0xffff0fa0, 0xffff0fe0, 0xffff0f60)))' "$lib")
 echo "kernel user helper references: $helpers in code, $literals literals"
 if [ "$helpers" != 0 ] || [ "$literals" != 0 ]; then echo "FAIL: kernel user helpers"; bad=1; fi
+# samples/kotlin-hello/HelloAot/gc-signal.c: else its garbage collector shares a signal with the TV's .NET, which then crashes.
+if readelf -Ws --dyn-syms "$lib" | grep -q 'UND __libc_current_sigrtmin'; then echo "FAIL: garbage collections use the signal of the TV's .NET"; bad=1; fi
 exit $bad
