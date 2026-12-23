@@ -6,7 +6,7 @@ name: scenes
 on:
   push:
     branches: [clr/aot]
-    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/PerfScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "tools/allocations/**", "eng/**", ".github/workflows/scenes.yml"]
+    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/PerfScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "samples/kotlin-hello/HelloAot/gc-signal.c", "src/**", "tools/tizen9-armel/**", "tools/allocations/**", "eng/**", ".github/workflows/scenes.yml"]
   pull_request:
     paths: *paths
   workflow_dispatch:
