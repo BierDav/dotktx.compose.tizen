@@ -114,7 +114,7 @@ jobs:
 
       - name: Build the TPK
         working-directory: src/QuayTv
-        run: dotnet build QuayTv.csproj -c Release -p:VersionSuffix=bierdav.${{ github.run_number }}
+        run: dotnet build QuayTv.csproj -c Release -p:VersionSuffix=main.4b9d5b8e0.${{ github.run_number }}
 
       - name: Check the TPK
         run: |
