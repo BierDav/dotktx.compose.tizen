@@ -128,7 +128,7 @@ jobs:
         with: { name: kotlin, overwrite: true, path: "out/playertest\nout/playertest-roots.rd.xml\nout/player-scene-test" } # overwrite: a rerun must not get the first attempt's
       - name: Pack
         run: |
-          version=0.3.1-bierdav.${{ github.run_number }}
+          version=0.3.1-main.4b9d5b8e0.${{ github.run_number }}
           for p in SceneApi player nucleus/MediaEngine nucleus/MediaPlayer; do
             dotnet pack kotlin/$p -c Release -o out/packages -p:PackageVersion=$version -p:IsPackable=true
           done
@@ -206,19 +206,19 @@ jobs:
   # The packages built with the patched DotKt: each version stays, because apps pin them.
   publish-patched:
     needs: [bridge, tpk, kotlin, x64, armel]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/clr/player-patched'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/clr/trial-4b9d5b8e0-player'
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@v4
         with: { name: packages, path: out }
-      - name: Publish to release ci-clr-player-patched
+      - name: Publish to release trial-4b9d5b8e0
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release view ci-clr-player-patched -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create ci-clr-player-patched -R "$GITHUB_REPOSITORY" --prerelease --title "Player and SceneApi packages for patched DotKt" \
+          gh release view trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" --prerelease --title "Player and SceneApi packages for patched DotKt" \
               --notes "From the branch clr/player-patched: DotKtX.Compose.Tizen.SceneApi (version 3 of tvscene.h), DotKtX.Compose.Tizen.Player.Kt, DotKtX.Nucleus.MediaEngine and DotKtX.Nucleus.MediaPlayer, built with patched DotKt (release ci-clr-patched-sdk of BierDav/dotkt). Packages here are never replaced or removed. Not tried on a TV."
-          gh release upload ci-clr-player-patched -R "$GITHUB_REPOSITORY" out/*.nupkg
+          gh release upload trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" out/*.nupkg
 
   publish:
     needs: [bridge, tpk, kotlin, x64, armel]
@@ -228,12 +228,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { pattern: "p*", merge-multiple: true, path: out }
-      - name: Publish to release ci-clr-player
+      - name: Publish to release trial-4b9d5b8e0
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release view ci-clr-player -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create ci-clr-player -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "ci-clr-player" \
+          gh release view trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "trial-4b9d5b8e0" \
               --notes "Rolling build of the branch clr/player: Nucleus's player API for Kotlin on .NET (DotKt 0.9.41) over the TV's own player, and PlayerSample.tpk, the page that asks a TV what its player can do (docs/player.md). Not tried on a TV."
-          old=$(gh release view ci-clr-player -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep nupkg || true)
-          gh release upload ci-clr-player -R "$GITHUB_REPOSITORY" --clobber out/*
-          for f in $old; do [ -f "out/$f" ] || gh release delete-asset ci-clr-player "$f" -R "$GITHUB_REPOSITORY" --yes; done
+          old=$(gh release view trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep nupkg || true)
+          gh release upload trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" --clobber out/*
+          for f in $old; do [ -f "out/$f" ] || gh release delete-asset trial-4b9d5b8e0 "$f" -R "$GITHUB_REPOSITORY" --yes; done

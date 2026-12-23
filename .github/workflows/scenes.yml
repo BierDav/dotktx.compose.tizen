@@ -60,7 +60,7 @@ jobs:
           fi
           dotnet build kotlin/${s}SceneTest -c Release -o out/${s}Test
           # For apps with a scene of their own; higher than tizen-player.yml's 0.1.0, which has version 2 of the ABI.
-          if [ $s = Skia ]; then dotnet pack kotlin/SceneApi -c Release -o out/packages -p:PackageVersion=0.3.0-bierdav.${{ github.run_number }} -p:IsPackable=true; fi
+          if [ $s = Skia ]; then dotnet pack kotlin/SceneApi -c Release -o out/packages -p:PackageVersion=0.3.0-main.4b9d5b8e0.${{ github.run_number }} -p:IsPackable=true; fi
       - uses: actions/upload-artifact@v4
         with: { name: "kotlin-${{ matrix.scene }}", path: out }
 
