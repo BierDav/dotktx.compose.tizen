@@ -125,10 +125,20 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 
 ### Two .NET runtimes in one process
 
-- NativeAOT passes a SIGSEGV that is not its own on to the handler before it, so both sides can catch null dereferences.
+- **The garbage collectors must not share a signal on a TV.** Both stop their threads with the first real-time signal (34), and
+  NativeAOT passes each one on to CoreCLR. A TV's CoreCLR (Tizen 9.0, .NET 6.0.9) then clears a flag in its own `Thread` without looking
+  whether there is one (`CheckActivationSafePoint`, libcoreclr.so +0x18eeda: `strb r0, [r5, #0x44d]` with r5 = 0). On a thread that only
+  the library knows, the app dies: seen on a TV within 4 s to 3 minutes of normal use, and at once with constant collections. Tizen's
+  public CoreCLR of the same version, the one for QEMU, does not have this. `samples/kotlin-hello/HelloAot/gc-signal.c` gives the library
+  signal 35, and `eng/check-armel.sh` refuses a library without it. With it 3 million rounds passed on the TV.
+- **A null dereference in the library ends the app on a TV**, though NativeAOT would make an exception out of it, as it does everywhere
+  else: the TV's kernel ignores every new handler for SIGSEGV, SIGBUS, SIGABRT and SIGILL once CoreCLR has set its own. The call returns
+  0, also as a plain system call, and nothing changes. Only "default" is accepted, and then not even CoreCLR's handler can come back.
+  SIGFPE and the real-time signals can be set. CoreCLR does not know the library's code and calls Samsung's handler, which prints
+  "DotNET onSigsegv called on <app> / <thread>" to the standard error and ends the process.
+- NativeAOT passes a SIGSEGV that is not its own on to the handler before it, so elsewhere both sides can catch null dereferences.
 - `Stress.cs` makes both collect garbage while threads run managed code on both sides and cross the boundary. It passes on
-  x86-64, on macOS and on Tizen 9.0's .NET 6.0.9 under a patched QEMU. The TV has not been tried: that is what
-  samples/AotProbe is for.
+  x86-64, on macOS and on Tizen 9.0's .NET 6.0.9 under a patched QEMU. On a TV a similar test passes with the signal of its own.
 - Ordinary QEMU aborts in it (`(dc->base.pc_next & 1) == 0`), also with .NET 6.0.9 alone. CoreCLR 6 returns from its signal
   with bit 0 (Thumb) set in the PC; an ARM CPU ignores that, QEMU does not. CI builds a QEMU that clears the bit.
 - Do not poll with `Volatile.Read(ref x)` in a loop that calls nothing else. Tizen's .NET 6.0.9 then hangs in the next garbage
