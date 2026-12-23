@@ -82,6 +82,8 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
             AudioTracks = Tracks(_player.AudioTrackInfo);
             SubtitleTracks = Tracks(_player.SubtitleTrackInfo);
             _prepared = true;
+            // An error that came after PrepareAsync: a missing track list must not hide it.
+            if (_prepareFailed.Task.IsFaulted) await _prepareFailed.Task.ConfigureAwait(false);
         }
         catch (Exception e) when (e is not MediaException)
         {
@@ -169,7 +171,17 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
     public IReadOnlyList<TrackInfo> AudioTracks { get; private set; } = Array.Empty<TrackInfo>();
     public IReadOnlyList<TrackInfo> SubtitleTracks { get; private set; } = Array.Empty<TrackInfo>();
 
-    public int SelectedAudio => AudioTracks.Count > 0 ? _player.AudioTrackInfo.Selected : -1;
+    public int SelectedAudio
+    {
+        get
+        {
+            if (AudioTracks.Count == 0) return -1;
+            // PlayerService reads this with the position, which would stand still if this threw.
+            try { return _player.AudioTrackInfo.Selected; }
+            catch (Exception e) when (HasNoTrackInfo(e)) { return -1; }
+        }
+    }
+
     public int SelectedSubtitle => _selectedSubtitle;
 
     public void SelectAudio(int index) => _player.AudioTrackInfo.Selected = index;
@@ -203,9 +215,25 @@ public sealed class TizenMediaBackend : IMediaBackend, IVideoPlane
     public event Action<MediaErrorKind, string>? Failed;
     public event Action<string?, long>? CueChanged;
 
+    /// <summary>
+    /// Whether the TV only does not tell about tracks, of a stream it has prepared. A TV with Tizen 9.0 did so for a film ("Failed to get
+    /// count of the track : InvalidOperation."). A lost connection, DRM or a wrong state are failures. TizenFX makes the same exception
+    /// out of them, and only the player's error code at the end of its message tells them apart.
+    /// </summary>
+    private static bool HasNoTrackInfo(Exception e) => e switch
+    {
+        NotSupportedException or NotAvailableException => true,
+        InvalidOperationException => e.Message.EndsWith(" : InvalidOperation.", StringComparison.Ordinal),
+        _ => false,
+    };
+
+    /// <summary>Empty if the TV does not tell. Audio and subtitles are independent of each other.</summary>
     private static IReadOnlyList<TrackInfo> Tracks(PlayerTrackInfo info)
     {
-        var tracks = new TrackInfo[info.GetCount()];
+        int count;
+        try { count = info.GetCount(); }
+        catch (Exception e) when (HasNoTrackInfo(e)) { return Array.Empty<TrackInfo>(); }
+        var tracks = new TrackInfo[count];
         for (var i = 0; i < tracks.Length; i++)
         {
             string? code;
