@@ -6,6 +6,7 @@ out, and the call fails at run time. This tool reads the Kotlin assemblies and w
 | Without it | Because DotKt | For example |
 |---|---|---|
 | `... is missing native code. MethodInfo.MakeGenericMethod() ...` | closes generic helpers (`dotkt$captured$N.Invoke`) at run time | `CoroutineContext.minusKey`, `Array<Int>.sortWith`, `val x: Int by map` |
+| `'EntryClassProvider`1[Home]' is missing native code or metadata` | creates some generic objects through reflection (`starProjectionConstruct`), when a type argument is `*` or `out` | navigation3's `entry<Home>`, Compose's movable content, `Mutex.onLock`, the serializer of an interface |
 | `Missing projected member Contains`, `Missing MutableIterator member remove` | looks up members of collection and iterator interfaces by name | `MutableSet<T> by set`, Compose's `LaunchedEffect` |
 
 Reference types share one instantiation. Every value type needs its own: the tool adds Kotlin's primitives, and you name yours.

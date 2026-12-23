@@ -35,12 +35,13 @@ foreach (var file in Directory.GetFiles(args[0], "*.dll").Order())
         .GroupBy(i => (MethodDefinition)i.Operand).OrderBy(g => g.Key.FullName).ToList();
     if (module.Assembly.Name.Name == "DotKt.Stdlib")
         AddInterfaces("DotKt.Stdlib", module.Types.Where(t => t.IsInterface && t.IsPublic && t.HasGenericParameters && t.Namespace == "kotlin.collections").Select(t => t.Name), "kotlin.collections.");
+    AddConstructed(module);
     if (helpers.Count == 0) continue;
     output.Add($"    <Assembly Name=\"{module.Assembly.Name.Name}\">");
     foreach (var calls in helpers)
     {
         var helper = calls.Key;
-        var instantiations = calls.SelectMany(call => Instantiations(helper, call)).DistinctBy(a => string.Join(";", a)).ToList();
+        var instantiations = calls.SelectMany(call => Instantiations(helper, null, call)).DistinctBy(a => string.Join(";", a)).ToList();
         Console.WriteLine($"{module.Assembly.Name.Name}: {helper.DeclaringType.FullName}.{helper.Name}<{helper.GenericParameters.Count}>, {instantiations.Count} instantiations");
         output.Add($"      <Type Name=\"{Escape(helper.DeclaringType)}\">");
         foreach (var instantiation in instantiations)
@@ -70,25 +71,61 @@ void AddInterfaces(string assembly, IEnumerable<string> names, string prefix)
     output.Add("    </Assembly>");
 }
 
+// Generic objects that DotKt makes by reflection, like navigation3's EntryClassProvider<K> for each `entry<K>`.
+void AddConstructed(ModuleDefinition module)
+{
+    var constructed = module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody)
+        .SelectMany(m => m.Body.Instructions)
+        .Where(i => i.OpCode.Code == Code.Ldtoken && i.Operand is MethodReference { Name: ".ctor", DeclaringType: not GenericInstanceType })
+        .Select(i => (Call: i, Constructor: ((MethodReference)i.Operand).Resolve())).Where(c => c.Constructor.DeclaringType.HasGenericParameters)
+        .GroupBy(c => c.Constructor.DeclaringType.FullName, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal);
+    foreach (var uses in constructed)
+    {
+        var type = uses.First().Constructor.DeclaringType;
+        // The open type stands for all reference types. ilc passes over it if one of its parameters has a constraint, so then the
+        // instantiation that they share is named instead.
+        var open = type.GenericParameters.All(p => Constraint(p) == null);
+        List<string> closed;
+        try
+        {
+            closed = uses.SelectMany(c => Instantiations(type, c.Constructor, c.Call)).Where(a => !open || a.Any(known.Contains))
+                .Select(a => $"[{string.Join(",", a.Select(t => $"[{t}]"))}]").Distinct().ToList();
+        }
+        catch (NotSupportedException e)
+        {
+            Console.WriteLine($"{type.FullName} is not kept: {e.Message}");
+            continue;
+        }
+        if (open) closed.Insert(0, "");
+        Console.WriteLine($"{type.Module.Assembly.Name.Name}: new {type.FullName}, {closed.Count} instantiations");
+        output.Add($"    <Assembly Name=\"{type.Module.Assembly.Name.Name}\">");
+        foreach (var arguments in closed) output.Add($"      <Type Name=\"{Escape(type)}{arguments}\" Dynamic=\"Required All\" />");
+        output.Add("    </Assembly>");
+    }
+}
+
 IEnumerable<string> ValueTypes(string assembly)
 {
     using var module = ModuleDefinition.ReadModule(Path.Combine(args[0], assembly + ".dll"));
     return module.GetTypes().Where(t => t.IsValueType && !t.HasGenericParameters && !t.Name.Contains('<')).Select(t => $"{t.FullName.Replace('/', '+')}, {assembly}").ToList();
 }
 
-// What one call can ask for. DotKt.Stdlib's starProjectionInvokeCapturedHelper takes each type argument from the call, except
-// those that the call's plan reads from an object's type.
-IEnumerable<string[]> Instantiations(MethodDefinition helper, Instruction call)
+// What one call of a helper, or of a type's constructor, can ask for. DotKt.Stdlib's starProjectionInvokeCapturedHelper takes each
+// type argument from the call, except those that the call's plan reads from an object's type. starProjectionConstruct reads
+// those that the constructor's parameters mention.
+IEnumerable<string[]> Instantiations(IGenericParameterProvider generic, MethodDefinition? constructor, Instruction call)
 {
-    var parameters = helper.GenericParameters;
+    var parameters = generic.GenericParameters;
     var shared = parameters.Select(Bound).ToArray();
-    var sources = Sources(helper, call, shared);
+    var sources = Sources(generic, constructor, call, shared);
     yield return shared;
     // A parameter bounded by a real type (CoroutineContext.Element) is always a reference type.
     var varying = sources.Where((s, i) => s != null && shared[i] == Reference).Distinct().Order(StringComparer.Ordinal).TakeLast(MaxVarying).ToArray();
-    if (parameters.Count == 1 && varying.Length == 1)
+    // A type parameter of the caller only gets types that some code names, an object's type may be any.
+    var all = parameters.Count == 1 && varying.Length == 1 && constructor == null;
+    if (all)
         foreach (var type in appValueTypes) yield return [type];
-    foreach (var type in valueTypes.Concat(parameters.Count == 1 ? [] : usedValueTypes))
+    foreach (var type in valueTypes.Concat(all ? [] : usedValueTypes))
         for (var mask = 1; mask < 1 << varying.Length; mask++)
             if (Close(v => (mask >> v & 1) != 0 ? type : Reference) is { } arguments) yield return arguments;
     // Several value types only as they occur, next to each other: every mixture in every position would be most of the file.
@@ -108,9 +145,10 @@ IEnumerable<string[]> Instantiations(MethodDefinition helper, Instruction call)
 // For each type argument of the helper what decides over it: a type parameter of the caller, which may stand in several places,
 // or the type of an object. Null: always the same; if that is a value type, it goes into `shared`. The call is
 //   ldtoken helper, ldtoken its type, GetMethodFromHandle, castclass, Type[] arguments, Type[] owners, int[] plan, object[] ...
+// (a constructor's has neither owners nor plan),
 // where each of the plan's rows of five reads one argument from an owner: object, position in the owner, argument, the
 // argument that is the same but `object` for a value type (or -1), rank.
-string?[] Sources(MethodDefinition helper, Instruction call, string[] shared)
+string?[] Sources(IGenericParameterProvider generic, MethodDefinition? constructor, Instruction call, string[] shared)
 {
     var at = call;
     try
@@ -120,7 +158,7 @@ string?[] Sources(MethodDefinition helper, Instruction call, string[] shared)
     catch (NotSupportedException e)
     {
         // Then every argument may be anything.
-        Console.WriteLine($"{helper.FullName}: {e.Message} at {at}, so it gets more instantiations than it needs");
+        Console.WriteLine($"{generic}: {e.Message} at {at}, so it gets more instantiations than it needs");
         return shared.Select((_, i) => $"2{i:00}").ToArray();
     }
 
@@ -133,9 +171,14 @@ string?[] Sources(MethodDefinition helper, Instruction call, string[] shared)
         if (arguments.Length != shared.Length) throw Unknown("another number of type arguments");
         var constants = arguments.Select(a => a is GenericParameter ? Reference : Constant(a)).ToArray();
         var sources = arguments.Select(a => a is GenericParameter p ? $"{(p.Type == GenericParameterType.Type ? 0 : 1)}{p.Position:00}" : null).ToArray();
-        ReadPlan(arguments, sources);
+        if (constructor == null) ReadPlan(arguments, sources);
+        else
+            for (var i = 0; i < sources.Length; i++)
+                if (constructor.Parameters.Any(p => Mentions(p.ParameterType, i))) sources[i] = $"2{i:00}";
         while (at != null && at.Operand is not MethodReference { DeclaringType.Name: "StarProjectionRuntimeKt" }) Next();
-        if (at?.Operand is not MethodReference { Name: "starProjectionInvokeCapturedHelper" or "starProjectionInvokeCapturedHelperUnit" }) throw Unknown("another call");
+        var name = (at?.Operand as MethodReference)?.Name;
+        if (constructor == null ? name is not ("starProjectionInvokeCapturedHelper" or "starProjectionInvokeCapturedHelperUnit") : name != "starProjectionConstruct")
+            throw Unknown("another call");
         for (var i = 0; i < shared.Length; i++)
             if (constants[i] != Reference && sources[i] == null) shared[i] = constants[i];
         return sources;
@@ -151,6 +194,15 @@ string?[] Sources(MethodDefinition helper, Instruction call, string[] shared)
             // Only a reference type is a super- or subtype of String.
             if (arguments[plan[row + 2]].FullName != "System.String") sources[plan[row + 2]] = $"2{plan[row + 2]:00}";
     }
+
+    // As reflection sees the parameter's type: without the modifiers that keep the Kotlin type.
+    static bool Mentions(TypeReference type, int position) => type switch
+    {
+        GenericParameter p => p.Type == GenericParameterType.Type && p.Position == position,
+        GenericInstanceType g => g.GenericArguments.Any(a => Mentions(a, position)),
+        TypeSpecification t => Mentions(t.ElementType, position),
+        _ => false,
+    };
 
     string Constant(TypeReference type)
     {
@@ -272,7 +324,7 @@ string ValueType(TypeReference type)
 static string Bound(GenericParameter p)
 {
     if (p.HasNotNullableValueTypeConstraint || p.HasDefaultConstructorConstraint || Constraint(p) is GenericInstanceType)
-        throw new NotSupportedException($"constraints of {p} in {p.DeclaringMethod}");
+        throw new NotSupportedException($"constraints of {p} in {p.Owner}");
     return Constraint(p) switch
     {
         null => Reference,
