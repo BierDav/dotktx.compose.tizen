@@ -1,7 +1,7 @@
 # Notes: Tizen TV host
 
-Nothing here has run on a TV yet. "Tizen 9.0 under QEMU" means the public Tizen 9.0 armel packages (tools/tizen9-armel),
-which are open-source Tizen and not Samsung's TV build.
+Quay and the garbage collection tests have run on a Samsung TV with Tizen 9.0. "Tizen 9.0 under QEMU" means the public
+Tizen 9.0 armel packages (tools/tizen9-armel). Their CoreCLR handles signals differently from Samsung's build.
 
 ## The TV's .NET
 
@@ -34,7 +34,7 @@ which are open-source Tizen and not Samsung's TV build.
   not call or expect what the scene's version lacks. CI builds the stubs of the old versions from git and runs all three.
 - `tvs_app_event` is the only function for any thread. The GL thread may stand still while the app is hidden, but an app has
   to save its state then. It returns when the scene has reacted, so the host must not hold a lock that a frame needs.
-- A NativeAOT scene puts a second .NET runtime into the process. Both install handlers for SIGSEGV and for the signal
+- A NativeAOT scene puts a second .NET runtime into the process. Both try to install handlers for SIGSEGV and for the signal
   that suspends threads. See "Two .NET runtimes in one process" below.
 
 ## The TV's keyboard
@@ -125,10 +125,23 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 
 ### Two .NET runtimes in one process
 
-- NativeAOT passes a SIGSEGV that is not its own on to the handler before it, so both sides can catch null dereferences.
+- **The garbage collectors must not share a signal on a TV.** Both stop their threads with the first real-time signal (34), and
+  NativeAOT passes each one on to CoreCLR. A TV's CoreCLR (Tizen 9.0, .NET 6.0.9) then clears a flag in its own `Thread` without looking
+  whether there is one (`CheckActivationSafePoint`, libcoreclr.so +0x18eeda: `strb r0, [r5, #0x44d]` with r5 = 0). On a thread that only
+  the library knows, the app dies: seen on a TV within 4 s to 3 minutes of normal use, and at once with constant collections. Tizen's
+  public CoreCLR of the same version, the one for QEMU, does not have this. `samples/kotlin-hello/HelloAot/gc-signal.c` gives the library
+  signal 35. With it 3 million rounds passed on the TV. Quay also survived 20 starts with forced collections and 15 minutes on its sign-in page.
+- `eng/check-armel.sh` rejects a dynamic import of `__libc_current_sigrtmin`. Its absence alone cannot tell which signal a runtime uses.
+  When updating NativeAOT, check the linked code again in case the runtime switched to a constant or another function. Check the
+  handlers and thread masks on the TV as well, especially with other users of real-time signals such as LTTng timers.
+- **A null dereference in the library ends the app on a TV**, though NativeAOT would make an exception out of it, as it does everywhere
+  else: the TV's kernel ignores every new handler for SIGSEGV, SIGBUS, SIGABRT and SIGILL once CoreCLR has set its own. The call returns
+  0, also as a plain system call, and nothing changes. Only "default" is accepted, and then not even CoreCLR's handler can come back.
+  SIGFPE and the real-time signals can be set. CoreCLR does not know the library's code and calls Samsung's handler, which prints
+  "DotNET onSigsegv called on <app> / <thread>" to the standard error and ends the process.
+- NativeAOT passes a SIGSEGV that is not its own on to the handler before it, so elsewhere both sides can catch null dereferences.
 - `Stress.cs` makes both collect garbage while threads run managed code on both sides and cross the boundary. It passes on
-  x86-64, on macOS and on Tizen 9.0's .NET 6.0.9 under a patched QEMU. The TV has not been tried: that is what
-  samples/AotProbe is for.
+  x86-64, on macOS and on Tizen 9.0's .NET 6.0.9 under a patched QEMU. On a TV a similar test passes with the signal of its own.
 - Ordinary QEMU aborts in it (`(dc->base.pc_next & 1) == 0`), also with .NET 6.0.9 alone. CoreCLR 6 returns from its signal
   with bit 0 (Thumb) set in the PC; an ARM CPU ignores that, QEMU does not. CI builds a QEMU that clears the bit.
 - Do not poll with `Volatile.Read(ref x)` in a loop that calls nothing else. Tizen's .NET 6.0.9 then hangs in the next garbage
