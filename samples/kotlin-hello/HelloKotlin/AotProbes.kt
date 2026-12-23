@@ -87,7 +87,10 @@ object AotProbes {
             val count: Int by from
             val ratio: Double by from
             val label: String by from
-            "$count $ratio $label"
+            // Here the map's type names the value type as well, not only the property's.
+            val four: Int by mapOf("four" to 4)
+            val suit: Suit by mapOf("suit" to Suit.HEARTS)
+            "$count $ratio $label $four $suit"
         },
         "enums" to { "${Suit.entries} ${Suit.valueOf("HEARTS").ordinal} ${enumValues<Suit>().size}" },
         "reified" to {
