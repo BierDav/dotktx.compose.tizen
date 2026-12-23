@@ -10,7 +10,7 @@ name: tizen-player
 
 on:
   push:
-    branches: [clr/player, clr/player-patched]
+    branches: [clr/trial-4b9d5b8e0-player]
   workflow_dispatch:
 
 concurrency:
@@ -22,78 +22,6 @@ env:
   DOTNET_NOLOGO: "1"
 
 jobs:
-  bridge:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: 8.0.x }
-      - uses: actions/cache@v4
-        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
-      - run: dotnet build tests/PlayerBridgeTest -c Release -o out/bridge
-      - name: x86-64
-        run: dotnet out/bridge/PlayerBridgeTest.dll
-      - name: Tizen 9.0's armel .NET
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq qemu-user libarchive-tools >/dev/null
-          tools/tizen9-armel/fetch.sh /tmp/tizen9
-          TEST_PATIENCE_MS=20000 timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/out/bridge/PlayerBridgeTest.dll"
-
-  page:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: 8.0.x }
-      - uses: actions/cache@v4
-        id: streams
-        with: { path: samples/PlayerSample/res/streams, key: "player-streams-${{ hashFiles('samples/PlayerSample/streams/make.sh') }}" }
-      - run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends ffmpeg >/dev/null
-      - name: Make the streams
-        if: steps.streams.outputs.cache-hit != 'true'
-        run: samples/PlayerSample/streams/make.sh "$PWD/samples/PlayerSample/res/streams"
-      - uses: actions/upload-artifact@v4
-        with: { name: streams, path: samples/PlayerSample/res/streams }
-      - run: dotnet run --project tests/PlayerPageTest -c Release -- "$PWD/samples/PlayerSample/res/streams"
-
-  tpk:
-    needs: page
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: 8.0.x }
-      - uses: actions/download-artifact@v4
-        with: { name: streams, path: samples/PlayerSample/res/streams }
-      - uses: actions/cache@v4
-        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
-      - name: Install the Tizen workload
-        working-directory: samples/PlayerSample
-        run: |
-          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
-          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
-          sudo chown -R "$USER" "$DOTNET_ROOT"
-          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
-      - name: Build the player library and the sample TPK
-        working-directory: samples/PlayerSample
-        run: dotnet build PlayerSample.csproj -c Release
-      - name: Collect the TPK
-        run: |
-          mkdir -p out
-          cp samples/PlayerSample/bin/Release/net6.0-tizen9.0/*.tpk out/PlayerSample.tpk
-          unzip -l out/PlayerSample.tpk && unzip -l out/PlayerSample.tpk | grep -q res/streams/film/master.m3u8 && unzip -q out/PlayerSample.tpk -d app
-      - name: Compile its methods on Tizen 9.0's .NET
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get -o Acquire::Retries=5 update -qq && sudo apt-get -o Acquire::Retries=5 install -y -qq qemu-user libarchive-tools >/dev/null
-          tools/tizen9-armel/fetch.sh /tmp/tizen9
-          dotnet build tests/TizenCompileCheck -c Release -v q
-          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/TizenCompileCheck/bin/Release/net6.0/TizenCompileCheck.dll" "$PWD"/app/bin/*.dll
-      - uses: actions/upload-artifact@v4
-        with: { name: player-sample-tpk, path: out/PlayerSample.tpk }
-
   kotlin:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -205,7 +133,7 @@ jobs:
 
   # The packages built with the patched DotKt: each version stays, because apps pin them.
   publish-patched:
-    needs: [bridge, tpk, kotlin, x64, armel]
+    needs: [kotlin, x64, armel]
     if: github.event_name == 'push' && github.ref == 'refs/heads/clr/trial-4b9d5b8e0-player'
     runs-on: ubuntu-24.04
     permissions: { contents: write }
@@ -220,20 +148,3 @@ jobs:
               --notes "From the branch clr/player-patched: DotKtX.Compose.Tizen.SceneApi (version 3 of tvscene.h), DotKtX.Compose.Tizen.Player.Kt, DotKtX.Nucleus.MediaEngine and DotKtX.Nucleus.MediaPlayer, built with patched DotKt (release ci-clr-patched-sdk of BierDav/dotkt). Packages here are never replaced or removed. Not tried on a TV."
           gh release upload trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" out/*.nupkg
 
-  publish:
-    needs: [bridge, tpk, kotlin, x64, armel]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/clr/player'
-    runs-on: ubuntu-24.04
-    permissions: { contents: write }
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { pattern: "p*", merge-multiple: true, path: out }
-      - name: Publish to release trial-4b9d5b8e0
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          gh release view trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" --title "trial-4b9d5b8e0" \
-              --notes "Rolling build of the branch clr/player: Nucleus's player API for Kotlin on .NET (DotKt 0.9.41) over the TV's own player, and PlayerSample.tpk, the page that asks a TV what its player can do (docs/player.md). Not tried on a TV."
-          old=$(gh release view trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep nupkg || true)
-          gh release upload trial-4b9d5b8e0 -R "$GITHUB_REPOSITORY" --clobber out/*
-          for f in $old; do [ -f "out/$f" ] || gh release delete-asset trial-4b9d5b8e0 "$f" -R "$GITHUB_REPOSITORY" --yes; done

@@ -9,10 +9,10 @@
          eng/fetch-packages.sh gets all of them. (Some native builds remove global.json; they compile no Kotlin.) -->
     <_GlobalJson>$(MSBuildThisFileDirectory)global.json</_GlobalJson>
     <DotKtVersion Condition="Exists('$(_GlobalJson)')">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_GlobalJson)')), '(?&lt;="DotKt\.Sdk": *")[^"]+'))</DotKtVersion>
-    <DotKtBuild>$([System.Text.RegularExpressions.Regex]::Match('$(DotKtVersion)', '-bierdav\..*'))</DotKtBuild>
+    <DotKtBuild>$([System.Text.RegularExpressions.Regex]::Match('$(DotKtVersion)', '-main\..*'))</DotKtBuild>
     <DotKtXAtomicFUVersion>[0.9.22$(DotKtBuild)]</DotKtXAtomicFUVersion>
     <DotKtXCoroutinesVersion>[0.9.20$(DotKtBuild)]</DotKtXCoroutinesVersion>
-    <ComposeVersion Condition="'$(ComposeVersion)' == ''">0.2.0-bierdav.94</ComposeVersion>
+    <ComposeVersion Condition="'$(ComposeVersion)' == ''">0.2.0-main.4b9d5b8e0.@compose@</ComposeVersion>
     <CoilVersion Condition="'$(CoilVersion)' == ''">0.1.0-bierdav.23</CoilVersion>
     <!-- Minimums, so an app can bring newer ones. Compose UI's text is in packages only. -->
     <DotKtXComposeUiVersion>$(ComposeVersion)</DotKtXComposeUiVersion>
