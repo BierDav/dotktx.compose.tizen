@@ -37,12 +37,24 @@ interface SceneGl {
     /** Limits [clear] to a rectangle, counted from the bottom left. */
     fun scissor(x: Int, y: Int, width: Int, height: Int)
     fun noScissor()
+
+    /** glGetIntegerv for a single value; 0 if the context has no such value. */
+    fun getInteger(name: Int): Int
+
+    /** Whether this thread has a GL context at all. After a loss it may not. */
+    fun hasContext(): Boolean
     fun clear(red: Float, green: Float, blue: Float, alpha: Float)
+}
+
+/** Files built into the library (SceneLib's SceneResources property). */
+interface SceneResources {
+    fun read(name: String): ByteArray
 }
 
 class SceneEnvironment(
     val host: SceneHost,
     val gl: SceneGl,
+    val resources: SceneResources,
     /** `void *(*)(const char *name)` for GLES 3 and EGL functions, as a number. */
     val glProcAddress: Long,
     val width: Int,

@@ -1,0 +1,22 @@
+package tvscene.skia
+
+import org.jetbrains.skia.Canvas
+import tvscene.SceneKey
+import tvscene.ScenePlayerState
+
+/**
+ * What a [SkiaTvScene] shows. It knows no GL. A Compose UI becomes one by passing these calls on to a ComposeScene;
+ * then only the function that creates the scene changes ([createSkiaScene]).
+ *
+ * All calls come on the GL thread. A content object lives as long as its GL context: after a loss there is a new one.
+ */
+interface SkiaContent {
+    /** Pixels, and pixels per dp. Before the first frame and after every change. */
+    fun resize(width: Int, height: Int, density: Float)
+
+    /** Draws a whole frame; [canvas] is in pixels and transparent. Returns false if the last frame still stands, before drawing anything. */
+    fun draw(canvas: Canvas, timeNanos: Long): Boolean
+    fun key(event: SceneKey): Boolean
+    fun playerState(state: ScenePlayerState)
+    fun dispose()
+}

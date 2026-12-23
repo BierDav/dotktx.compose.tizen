@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- kotlin/SkiaScene on a TV: the host of src/QuayTv with nothing but the scene library in it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0-tizen9.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <LangVersion>10</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>SkiaScene</RootNamespace>
+    <AssemblyName>SkiaScene</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/QuayTv/Host/ComposeHost.cs;../../src/QuayTv/Host/GlFunctions.cs;../../src/QuayTv/Host/Native.cs;../../src/QuayTv/Host/RemoteKeys.cs" LinkBase="Host" />
+    <Compile Include="../AotProbe/Progress.cs" />
+    <!-- Not compiled in: NativeLibraries.cs needs it to be another assembly. -->
+    <ProjectReference Include="../../src/TvScene/TvScene.csproj" />
+    <!-- libtvscene.so and the libskiko.so it was linked with, from .github/workflows/skia-scene.yml. -->
+    <TizenTpkUserIncludeFiles Include="native/*.so" TizenTpkSubDir="lib" />
+  </ItemGroup>
+
+</Project>

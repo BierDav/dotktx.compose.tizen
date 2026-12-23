@@ -14,12 +14,26 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <SceneFactory Condition="'$(SceneFactory)' == ''">tvscene.demo.DemoSceneKt.createDemoScene</SceneFactory>
+    <!-- After ../CountSkiaObjects: logs Skia's live objects when the scene gets the Info key and after its dispose. -->
+    <DefineConstants Condition="'$(CountSkiaObjects)' == 'true'">$(DefineConstants);COUNT_SKIA_OBJECTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/TvScene/NativeSceneAbi.cs" />
     <Reference Include="$(KotlinDir)/*.dll" Private="true" />
     <!-- Made by samples/kotlin-hello/AotRoots: generic helpers that DotKt only reaches through reflection. -->
     <RdXmlFile Include="$(KotlinRoots)" Condition="'$(KotlinRoots)' != ''" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SceneResources)' != ''">
+    <EmbeddedResource Include="$(SceneResources)/*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <!-- Skia: SkikoDir has the libskiko.so to link with. Linked directly, so a function it lacks fails the build and not the
+       TV, and the loader finds it next to this library ($ORIGIN). -->
+  <ItemGroup Condition="'$(SkikoDir)' != ''">
+    <DirectPInvoke Include="skiko" />
+    <NativeLibrary Include="$(SkikoDir)/libskiko.so" Condition="!$([MSBuild]::IsOSPlatform('OSX'))" />
+    <NativeLibrary Include="$(SkikoDir)/libskiko.dylib" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+    <LinkerArg Include="-Wl,-rpath,'$ORIGIN'" Condition="!$([MSBuild]::IsOSPlatform('OSX'))" />
+    <LinkerArg Include="-Wl,-rpath,@loader_path" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
   </ItemGroup>
   <!-- Keeps every member of the Kotlin assemblies: what kotlinx.serialization's reified functions need, and the cure to
        try first when something is missing only under NativeAOT. docs/clr-notes.md has the cost. -->
