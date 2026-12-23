@@ -217,7 +217,8 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq lld llvm clang
           for d in build run; do mkdir $d && tar -xzf rootfs-$d.tar.gz -C $d; done
           for f in pack/*.a pack/*.o; do
-            ! readelf -A "$f" 2>/dev/null | grep -q 'Tag_ABI_VFP_args: VFP registers' || { echo "HARD-FLOAT: $f"; exit 1; }
+            attributes=$(readelf -A "$f")
+            [[ $attributes != *"Tag_ABI_VFP_args: VFP registers"* ]] || { echo "HARD-FLOAT: $f"; exit 1; }
           done
       - name: Publish
         run: |
@@ -235,6 +236,9 @@ jobs:
           ls -la out/armel
       - name: ABI, glibc and kernel helper check
         run: eng/check-armel.sh out/armel/$LIB 2.30
+      - name: Check the GC signal on an incremental publish
+        if: matrix.app == 'hello'
+        run: eng/test-gc-signal.sh ${{ matrix.tfm }} "$PWD/pack" "$PWD/build"
       - uses: actions/upload-artifact@v4
         with: { name: "so-${{ matrix.app }}-${{ matrix.dotnet }}", path: out/armel/*.so }
       - uses: actions/download-artifact@v4

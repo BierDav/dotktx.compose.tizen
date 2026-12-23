@@ -17,23 +17,24 @@
       <_targetArchitectureWithAbi>armel</_targetArchitectureWithAbi>
     </PropertyGroup>
   </Target>
-  <Target Name="ArmelLink" AfterTargets="SetupOSSpecificProps">
-    <Error Condition="!Exists('$(ArmelPackDir)/libRuntime.WorkstationGC.a')" Text="ArmelPackDir has no libRuntime.WorkstationGC.a: '$(ArmelPackDir)'" />
-    <PropertyGroup>
-      <_GcSignal>$(MSBuildProjectDirectory)/$(NativeIntermediateOutputPath)gc-signal.o</_GcSignal>
-      <_GcSignal Condition="$([System.IO.Path]::IsPathRooted('$(NativeIntermediateOutputPath)'))">$(NativeIntermediateOutputPath)gc-signal.o</_GcSignal>
-    </PropertyGroup>
+  <Target Name="CompileArmelGcSignal" Inputs="$(MSBuildThisFileDirectory)gc-signal.c;$(MSBuildThisFileFullPath)"
+          Outputs="$(NativeIntermediateOutputPath)gc-signal.o">
     <MakeDir Directories="$(NativeIntermediateOutputPath)" />
-    <Exec Command="clang --target=armv7l-tizen-linux-gnueabi -mfloat-abi=softfp -O2 -fPIC -c &quot;$(MSBuildThisFileDirectory)gc-signal.c&quot; -o &quot;$(_GcSignal)&quot;" />
+    <Exec Command="clang --target=armv7l-tizen-linux-gnueabi -mfloat-abi=softfp -O2 -fPIC -c &quot;$(MSBuildThisFileDirectory)gc-signal.c&quot; -o &quot;$(NativeIntermediateOutputPath)gc-signal.o&quot;" />
+  </Target>
+  <Target Name="ArmelLink" AfterTargets="SetupOSSpecificProps" DependsOnTargets="CompileArmelGcSignal">
+    <Error Condition="!Exists('$(ArmelPackDir)/libRuntime.WorkstationGC.a')" Text="ArmelPackDir has no libRuntime.WorkstationGC.a: '$(ArmelPackDir)'" />
     <ItemGroup>
-      <_ArmelFile Include="$(ArmelPackDir)/*.a;$(ArmelPackDir)/*.o" />
+      <!-- LinkNative checks NativeLibrary for changes. SetupOSSpecificProps has already copied it into LinkerArg. -->
+      <NativeLibrary Include="$(NativeIntermediateOutputPath)gc-signal.o" />
+      <FileWrites Include="$(NativeIntermediateOutputPath)gc-signal.o" />
       <!-- Same file names, other directory. -->
       <_LinkerArgOld Include="@(LinkerArg)" />
       <LinkerArg Remove="@(LinkerArg)" />
       <LinkerArg Include="@(_LinkerArgOld->Replace('$(IlcFrameworkNativePath)', '$(ArmelPackDir)/'))" />
       <!-- clang uses the last - -target. -->
       <LinkerArg Include="--target=armv7l-tizen-linux-gnueabi" />
-      <LinkerArg Include="&quot;$(_GcSignal)&quot;" />
+      <LinkerArg Include="&quot;$(NativeIntermediateOutputPath)gc-signal.o&quot;" />
     </ItemGroup>
   </Target>
 </Project>
