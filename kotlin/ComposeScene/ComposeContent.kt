@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.PlatformPrefetchScheduler
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.text.input.PlatformTextInputService
 import androidx.compose.ui.unit.Density
@@ -43,7 +44,7 @@ private const val APP_LOW_MEMORY = 3
  * again. The UI hears of it through its lifecycle, which goes to CREATED and back to RESUMED, so an `ON_PAUSE` observer runs
  * before the system may stop the app.
  *
- * A frame is only drawn when something visible changed.
+ * A frame is only drawn when something visible changed. The time it leaves is for what the lists show next: [RowPreparation].
  *
  * @param onLowMemory the app should empty its caches; perhaps while it is hidden
  */
@@ -65,6 +66,7 @@ class ComposeContent(
     private var opening = false
     private val owner = DefaultArchitectureComponentsOwner(enforceMainThread = false)
     private val back = BackInput()
+    private val rows = RowPreparation()
     private val host: ClrComposeHost
 
     /** Set when everything has to be drawn, whether or not Compose changed anything. */
@@ -73,6 +75,7 @@ class ComposeContent(
     /** Compose wants a frame. It may say so from another thread. */
     @Volatile
     private var invalid = true
+    private var drew = false
     private val count = FrameCount()
 
     init {
@@ -81,7 +84,7 @@ class ComposeContent(
         ClrMainDispatcher.install({ post(it) }) { Environment.CurrentManagedThreadId == mainThread }
         owner.setLifecycleState(Lifecycle.State.RESUMED)
         owner.navigationEventDispatcher.addInput(back)
-        host = ClrComposeHost({ post(it) }, env.width, env.height, env.density, TvPlatform(owner, textInput)) { invalid = true }
+        host = ClrComposeHost({ post(it) }, env.width, env.height, env.density, TvPlatform(owner, textInput, rows)) { invalid = true }
         host.setContent(content)
     }
 
@@ -150,11 +153,21 @@ class ComposeContent(
     override fun draw(canvas: Canvas, timeNanos: Long): Boolean {
         val before = enter()
         try {
+            rows.frame(timeNanos)
             count.begin()
-            val drawn = drawIfChanged(canvas, timeNanos)
+            drew = drawIfChanged(canvas, timeNanos)
             textInput.frame(timeNanos)
-            count.end(drawn)
-            return drawn
+            count.end(drew)
+            return drew
+        } finally {
+            leave(before)
+        }
+    }
+
+    override fun spareTime() {
+        val before = enter()
+        try {
+            rows.run(drew, paused = hidden)
         } finally {
             leave(before)
         }
@@ -187,6 +200,7 @@ class ComposeContent(
     override fun key(event: SceneKey): Boolean {
         val before = enter()
         try {
+            rows.key(event.action == 0)
             return useKey(event)
         } finally {
             leave(before)
@@ -194,7 +208,10 @@ class ComposeContent(
     }
 
     private fun useKey(event: SceneKey): Boolean {
-        if (event.key == KEY_INFO && event.action == 0 && !event.isRepeat) env.host.log(1, count.report())
+        if (event.key == KEY_INFO && event.action == 0 && !event.isRepeat) {
+            env.host.log(1, count.report())
+            env.host.log(1, rows.report())
+        }
         val key = composeKey(event.key) ?: return false
         val down = event.action == 0
         if (key == Key.Enter && (opening || down && !event.isRepeat && textInput.canOpen)) {
@@ -227,6 +244,7 @@ class ComposeContent(
         try {
             disposed = true
             host.close()
+            rows.clear()
             TvPlayers.detach()
             owner.setLifecycleState(Lifecycle.State.DESTROYED)
             owner.navigationEventDispatcher.dispose()
@@ -249,6 +267,7 @@ private fun direction(key: Key): FocusDirection? = when (key) {
 private class TvPlatform(
     override val architectureComponentsOwner: PlatformArchitectureComponentsOwner,
     private val textInput: TvTextInput,
+    override val prefetchScheduler: PlatformPrefetchScheduler,
 ) : PlatformContext.Empty() {
     override val textInputService: PlatformTextInputService get() = textInput
 

@@ -5,8 +5,6 @@
     <AssemblyName>ComposeScene</AssemblyName>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <DotKtKotcOptions>-opt-in=androidx.compose.ui.InternalComposeUiApi -opt-in=androidx.compose.ui.ExperimentalComposeUiApi</DotKtKotcOptions>
-    <!-- From BierDav/dotktx.compose, release ci-clr-compose-ui, put into ../packages (see NuGet.config). -->
-    <ComposeVersion Condition="'$(ComposeVersion)' == ''">0.2.0-bierdav.89</ComposeVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SceneApi/SceneApi.ktproj;../SkiaScene/SkiaScene.ktproj" />
