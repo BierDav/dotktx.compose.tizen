@@ -17,6 +17,12 @@ interface SkiaContent {
 
     /** Draws a whole frame; [canvas] is in pixels and transparent. Returns false if the last frame still stands, before drawing anything. */
     fun draw(canvas: Canvas, timeNanos: Long): Boolean
+
+    /**
+     * The end of a frame call, once the picture is on its way, or [draw] returned false: for work that can wait, as long as the
+     * next call is not due. It draws nothing. There is no default, so that content which wraps another one has to pass it on.
+     */
+    fun spareTime()
     fun key(event: SceneKey): Boolean
     fun playerState(state: ScenePlayerState)
     fun textInput(state: SceneTextInputState) {}

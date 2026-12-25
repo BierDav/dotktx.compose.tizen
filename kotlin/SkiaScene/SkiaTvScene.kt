@@ -60,9 +60,10 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
         // The host draws with GL between frames, so nothing Skia remembers about the state holds.
         context.resetGLAll()
         val surface = surfaceFor(framebuffer, width, height)
-        if (!content.draw(surface.canvas, timeNanos)) return false
-        context.flushAndSubmit(surface, false)
-        return true
+        val drawn = content.draw(surface.canvas, timeNanos)
+        if (drawn) context.flushAndSubmit(surface, false)
+        content.spareTime()
+        return drawn
     }
 
     /** The host may change the framebuffer from frame to frame. */

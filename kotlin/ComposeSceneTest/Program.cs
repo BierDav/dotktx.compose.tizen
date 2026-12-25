@@ -17,6 +17,7 @@ using static Screen;
 ///   memory    does so over and over; checks that native memory levels off
 ///   keyboard  types into the text fields of KeyboardPage.kt through the host's part of it; hides and shows the app
 ///   contexts  loses the GL context, and draws again in a new one
+///   rows      goes through the lists of RowsPage.kt: whether the next row is ready before the key, and never in a key's way
 /// They are independent, so that they can run at the same time: under QEMU a frame takes long.
 /// </summary>
 internal static class Program
@@ -52,6 +53,7 @@ internal static class Program
             case "memory": Memory(last == null ? 10 : int.Parse(last)); break;
             case "contexts": Contexts(); break;
             case "keyboard": Keys(last); break;
+            case "rows": Rows(last); break;
             default: throw new ArgumentException(args[1]);
         }
         foreach (var error in Host.Errors()) Check(error, false);
@@ -392,6 +394,99 @@ internal static class Program
         Check($"a scene leaves {left} Skia objects in caches, several leave {Host.Objects()}", Host.Objects() < 160);
     }
 
+    /// <summary>Six rows fit on the screen, and each row that comes in is prepared once the one before it has come.</summary>
+    private static void Rows(string? pictures)
+    {
+        Start();
+
+        // ---- ready before the key ----
+        OpenRows(RemoteKey.Yellow, "a list opens");
+        var keys = new Dictionary<int, int>();
+        void Down(int row, int frames)
+        {
+            keys[row] = Host.Mark();
+            Send(RemoteKey.Down, RemoteKeyAction.Down);
+            Send(RemoteKey.Down, RemoteKeyAction.Up);
+            Frames(frames);
+        }
+        int Early(int from, int to, string what) => Enumerable.Range(from, to - from + 1).Count(row => Row(what, row) is >= 0 and var at && at < keys[row]);
+        const int Rest = 60;
+        for (var row = 1; row <= 12; row++) Down(row, Rest);
+        See();
+        Save(pictures, "9-rows");
+        Check("Down goes from row to row", Row("focused", 12) >= 0);
+        Check($"composed before the key that shows them: {Early(7, 12, "composed")} of 6 rows", Early(7, 12, "composed") == 6);
+        Check($"... and laid out: {Early(7, 12, "measured")} of 6", Early(7, 12, "measured") == 6);
+        Check("... once each", Enumerable.Range(7, 6).All(row => Host.Rows($"composed {row}").Count == 1 && Host.Rows($"measured {row}").Count == 1));
+        Check("the row after them is ready too", Row("measured", 13) >= 0 && Row("measured", 14) < 0);
+        Down(13, 0);
+        var drawn = Frames(Rest);
+        Check($"nothing is drawn for it: {drawn} frames after a key, then none in {Rest}", drawn > 0 && Frames(Rest) == 0 && Row("measured", 14) >= 0);
+
+        // ---- released ----
+        for (var up = 0; up < 7; up++)
+        {
+            Press(RemoteKey.Up);
+            Frames(Rest);
+        }
+        Check("the other way: the row that nobody came to see is released", Row("released", 14) >= 0 && Row("focused", 14) < 0);
+        Check("... and the one above is ready", Row("focused", 6) >= 0 && Host.Rows("composed 5").Count == 2);
+        CloseRows("the list closes");
+
+        // ---- never in a key's way ----
+        OpenRows(RemoteKey.Blue, "a list with heavy rows opens");
+        for (var row = 1; row <= 9; row++) Down(row, Rest);
+        Check($"at rest a heavy row is laid out before its key too: {Early(7, 9, "measured")} of 3", Early(7, 9, "measured") == 3);
+        // Compose knows by now that a row takes longer than a frame. Row 10 is ready; the others would hold up the next key.
+        for (var row = 10; row <= 18; row++) Down(row, 8);
+        Check("keys in quick succession are all followed", Row("focused", 18) >= 0);
+        Check($"... and find no row being laid out for later: {Early(11, 18, "measured")} of 8 were", Early(11, 18, "measured") == 0);
+        Frames(Rest);
+        Check("at rest again the next one is", Row("measured", 19) >= 0);
+
+        // ---- hidden ----
+        Down(19, 2);
+        FromElsewhere(AppEvent.Hidden);
+        Frames(2 * Rest);
+        Check("nothing is prepared while the app is hidden", Row("measured", 20) < 0);
+        FromElsewhere(AppEvent.Shown);
+        Frames(Rest);
+        Check("... but once it shows again", Row("measured", 20) >= 0);
+
+        Info();
+        Console.WriteLine($"     {Host.Logged("rows: ")}");
+        CloseRows("the list closes, with a row ready");
+        OpenRows(RemoteKey.Yellow, "a list once more");
+        for (var row = 1; row <= 8; row++) Down(row, Rest);
+        _scene.Dispose();
+        CheckReleased("disposing the scene");
+        Check("no GL error", HeadlessGl.Error() == 0);
+    }
+
+    private static void OpenRows(RemoteKey key, string what)
+    {
+        Host.ForgetRows();
+        Press(key);
+        Check(what, Row("focused", 0) >= 0);
+    }
+
+    private static void CloseRows(string what)
+    {
+        Press(RemoteKey.Back);
+        See();
+        CheckBoxes($"{what}, the focus is back", Count, Red);
+        CheckReleased(what);
+    }
+
+    private static void CheckReleased(string what)
+    {
+        int composed = Host.Rows("composed").Count, released = Host.Rows("released").Count;
+        Check($"{what}: {released} of {composed} rows are released", composed > 0 && released == composed);
+    }
+
+    /// <summary>Where in the log RowsPage.kt first says so of a row; below 0 if it does not.</summary>
+    private static int Row(string what, int row) => Host.Rows($"{what} {row}") is { Count: > 0 } found ? found[0] : -1;
+
     /// <summary>A bit of everything; the focus starts and ends on the first box. Returns the frames drawn.</summary>
     private static int Exercise()
     {
@@ -603,6 +698,23 @@ internal static class Program
         public string Logged(string what)
         {
             lock (_log) return _log.Last(l => l.Contains(what))[2..];
+        }
+
+        /// <summary>Later lines of the log have this place or a higher one.</summary>
+        public int Mark()
+        {
+            lock (_log) return _log.Count;
+        }
+
+        /// <summary>The places of what RowsPage.kt says, "composed 7" or of all rows "composed".</summary>
+        public List<int> Rows(string what)
+        {
+            lock (_log) return Enumerable.Range(0, _log.Count).Where(i => _log[i] == $"1 row {what}" || !what.Contains(' ') && _log[i].StartsWith($"1 row {what} ")).ToList();
+        }
+
+        public void ForgetRows()
+        {
+            lock (_log) _log.RemoveAll(l => l.StartsWith("1 row "));
         }
 
         /// <summary>As the library logs them at the Info key and after dispose.</summary>
