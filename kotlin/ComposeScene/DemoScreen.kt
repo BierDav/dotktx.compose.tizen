@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
@@ -77,10 +78,12 @@ fun demoContent(environment: SceneEnvironment): ComposeContent {
 internal val LocalFont = staticCompositionLocalOf<FontFamily> { throw IllegalStateException("no font") }
 private val COUNT_COLORS = listOf(Color(0xFFC03030), Color(0xFF208040), Color(0xFF3050C0))
 private val BOX = Color(0xFF404860)
+private val ROW_KEYS = setOf(Key.ProgramYellow, Key.ProgramBlue, Key.ProgramGreen)
 
 /**
  * Six boxes that the arrows move between and OK activates, a panel, a dialog and [KeyboardPage], which Back closes, an
- * animation, and a video. ../ComposeSceneTest knows where everything is.
+ * animation, and a video. The remote's yellow key opens [RowsPage], the blue one that with heavy rows, and the green one that
+ * with heavy rows and a focus that stays at its height. ../ComposeSceneTest knows where everything is.
  */
 @Composable
 fun DemoScreen(font: FontFamily, facts: TvFacts) {
@@ -92,13 +95,19 @@ fun DemoScreen(font: FontFamily, facts: TvFacts) {
         var panel by remember { mutableStateOf(false) }
         var dialog by remember { mutableStateOf(false) }
         var keyboard by remember { mutableStateOf(false) }
+        var rows by remember { mutableStateOf<Key?>(null) }
         val background = remember { Brush.verticalGradient(listOf(Color(0xFF0D1226), Color(0xFF331A59))) }
 
-        Box(Modifier.fillMaxSize().drawBehind { drawRect(background) }) {
+        fun openRows(event: KeyEvent): Boolean {
+            if (event.type != KeyEventType.KeyDown || event.key !in ROW_KEYS) return false
+            rows = event.key
+            return true
+        }
+        Box(Modifier.fillMaxSize().onKeyEvent { openRows(it) }.drawBehind { drawRect(background) }) {
             Label("Compose from Kotlin: Äöß €", 28.sp, Modifier.offset(48.dp, 36.dp))
             Column(Modifier.offset(48.dp, 100.dp), Arrangement.spacedBy(24.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    FocusBox("Count $count", COUNT_COLORS[count % COUNT_COLORS.size], focusFirst = true) { count++ }
+                    FocusBox("Count $count", COUNT_COLORS[count % COUNT_COLORS.size], focusFirst = true, refocusAfter = rows != null) { count++ }
                     FocusBox(if (animated) "Stop" else "Animate") { animated = !animated }
                     FocusBox(if (video) "Stop video" else "Play video") { video = !video }
                 }
@@ -112,6 +121,7 @@ fun DemoScreen(font: FontFamily, facts: TvFacts) {
             Box(Modifier.offset(48.dp, 340.dp)) { if (animated) MovingDot() }
             if (panel) Panel(Modifier.offset(240.dp, 60.dp)) { panel = false }
             if (keyboard) KeyboardPage(facts) { keyboard = false }
+            if (rows != null) RowsPage(heavy = rows != Key.ProgramYellow, still = rows == Key.ProgramGreen, { facts.logRow(it) }) { rows = null }
             if (dialog) Dialog(onDismissRequest = { dialog = false }) {
                 Box(Modifier.size(400.dp, 200.dp).drawBehind { drawRect(Color(0xFF106070)) }, Alignment.Center) {
                     FocusBox("Close dialog", focusFirst = true) { dialog = false }
