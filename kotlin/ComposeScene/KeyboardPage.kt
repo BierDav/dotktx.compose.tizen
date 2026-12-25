@@ -63,6 +63,8 @@ class TvFacts(private val environment: SceneEnvironment) {
 
     fun log(text: String) = environment.host.log(1, "keyboard page: $text")
 
+    fun logRow(text: String) = environment.host.log(1, "row $text")
+
     fun paused() {
         hidden++
         changed("paused")

@@ -152,7 +152,7 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 
 - The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81 to .89, whose imports are the same) and `libskiko-linux-armel.so` match: all 965 imported functions are
   exported, and both come from the same skiko sources (Skia m159), although the versions in their names differ. Their
-  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-scene-deps-89`.
+  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-scene-deps-94`.
 - `DirectPInvoke` for `skiko` plus linking against `libskiko.so` makes a missing function a build error. `libtvscene.so` finds
   the library beside itself (RUNPATH `$ORIGIN`).
 - `org_jetbrains_skiko_clr_GLInterface_makeAssembled` takes the host's `tvs_get_proc_address` as it is. skiko's Kotlin API has
@@ -194,6 +194,16 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 - When a scene is disposed, a garbage collection runs before Skia's context closes. Otherwise the last screen's textures and
   about 40 objects per scene wait for the next full collection.
 - A panel that takes the focus must give it back itself when it closes; a `Dialog` does that by itself.
+- A `LazyColumn` or `LazyRow` composes what comes in when the key scrolls there, unless the host's `PlatformContext` has a
+  `prefetchScheduler`; Compose's own forgets every request. `RowPreparation` is one: it works at the end of a frame call, after
+  the picture has been submitted (`SkiaContent.spareTime`).
+  - Keys wait in the host for the next frame call, so only work that goes on after that is due delays one.
+  - Compose composes in slices, but inserts and lays out a row in one step each, and tells how long that took on average only to
+    itself. A step that does not fit is refused, for ever if the time offered never grows. So when the remote has been at rest
+    for 0.3 s and nothing is drawn, the time doubles from call to call until the step runs.
+  - The lists ask once they have been scrolled, not when they appear. So the first row that comes in is never ready.
+  - It needs Compose build 91 or newer: before, `PausedComposition.resume` throws "Unexpected state change".
+  - The Info key logs how many requests were done, in how many calls, and the longest one.
 
 ## Measuring Compose (kotlin/PerfScene, samples/PerfScene)
 

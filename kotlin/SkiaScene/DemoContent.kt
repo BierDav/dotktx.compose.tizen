@@ -140,6 +140,8 @@ class DemoContent(private val env: SceneEnvironment) : SkiaContent {
         if (hole) env.host.videoRect(VIDEO_RECT, holeX, holeY, holeWidth, holeHeight) else env.host.videoRect(VIDEO_HIDDEN, 0, 0, 0, 0)
     }
 
+    override fun spareTime() {}
+
     override fun key(event: SceneKey): Boolean {
         if (event.key != KEY_ENTER && event.key != KEY_INFO) return false
         if (event.action != 0 || event.isRepeat) return true
