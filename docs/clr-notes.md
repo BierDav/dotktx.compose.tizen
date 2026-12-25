@@ -201,6 +201,9 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
   - Compose composes in slices, but inserts and lays out a row in one step each, and tells how long that took on average only to
     itself. A step that does not fit is refused, for ever if the time offered never grows. So when the remote has been at rest
     for 0.3 s and nothing is drawn, the time doubles from call to call until the step runs.
+  - Some steps begin whatever they take: the first of a kind, and all of a row that Compose thinks is needed in the next frame. That
+    includes the row behind the edge when a list comes to rest with a row exactly there. When one has run late, `RowPreparation`
+    leaves that much room while keys come, and forgets it over seconds.
   - The lists ask once they have been scrolled, not when they appear. So the first row that comes in is never ready.
   - It needs Compose build 91 or newer: before, `PausedComposition.resume` throws "Unexpected state change".
   - The Info key logs how many requests were done, in how many calls, and the longest one.

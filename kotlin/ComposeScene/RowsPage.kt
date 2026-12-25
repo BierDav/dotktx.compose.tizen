@@ -1,10 +1,14 @@
 package tvscene.compose
 
 import System.Diagnostics.Stopwatch
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.RememberObserver
 import androidx.compose.runtime.getValue
@@ -21,6 +25,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigationevent.NavigationEventInfo
@@ -29,19 +34,34 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 
 private const val ROWS = 60
 
+/** Not a multiple of a row's height, so that the last row on the screen is cut off. */
+private const val ABOVE = 150
+
 /** More than twice what a frame has. */
 private const val HEAVY = 40_000_000L
 
 /**
  * A list, six rows of it on the screen, that says when each row is composed, laid out, focused and released: ../ComposeSceneTest
  * reads from it whether [RowPreparation] was there before the key. To lay out a [heavy] row takes longer than a frame has.
+ * The focused row stays at the same height with [still], as in a TV's lists; otherwise it moves to the screen's edge first. Compose
+ * is then in a hurry with the row behind the edge.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun RowsPage(heavy: Boolean, say: (String) -> Unit, close: () -> Unit) {
+fun RowsPage(heavy: Boolean, still: Boolean, say: (String) -> Unit, close: () -> Unit) {
     NavigationBackHandler(rememberNavigationEventState(NavigationEventInfo.None), onBackCompleted = close)
-    LazyColumn(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xFF301430)) }) {
-        items(ROWS) { ListRow(it, heavy, say) }
+    val above = with(LocalDensity.current) { ABOVE.dp.toPx() }
+    val scroll = LocalBringIntoViewSpec.current
+    CompositionLocalProvider(LocalBringIntoViewSpec provides if (still) remember(above) { AtHeight(above) } else scroll) {
+        LazyColumn(Modifier.fillMaxSize().drawBehind { drawRect(Color(0xFF301430)) }) {
+            items(ROWS) { ListRow(it, heavy, say) }
+        }
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private class AtHeight(private val above: Float) : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - above
 }
 
 @Composable
