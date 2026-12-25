@@ -409,7 +409,8 @@ internal static class Program
             Send(RemoteKey.Down, RemoteKeyAction.Up);
             Frames(frames);
         }
-        int Early(int from, int to, string what) => Enumerable.Range(from, to - from + 1).Count(row => Row(what, row) is >= 0 and var at && at < keys[row]);
+        // The key that focuses a row is the one that brings it onto the screen, or with a focus that stays at its height one earlier by so many.
+        int Early(int from, int to, string what, int ahead = 0) => Enumerable.Range(from, to - from + 1).Count(row => Row(what, row) is >= 0 and var at && at < keys[row - ahead]);
         const int Rest = 60;
         for (var row = 1; row <= 12; row++) Down(row, Rest);
         See();
@@ -434,13 +435,23 @@ internal static class Program
         CloseRows("the list closes");
 
         // ---- never in a key's way ----
-        OpenRows(RemoteKey.Blue, "a list with heavy rows opens");
+        const int Cut = 4; // with the focus on row 5, row 9 is the last on the screen
+        OpenRows(RemoteKey.Green, "a list with heavy rows opens");
+        for (var row = 1; row <= 6; row++) Down(row, Rest);
+        Check($"at rest a heavy row is laid out before its key too: {Early(8, 10, "measured", Cut)} of 3", Early(8, 10, "measured", Cut) == 3);
+        for (var row = 7; row <= 14; row++) Down(row, 15);
+        Check("keys in quick succession are all followed", Row("focused", 14) >= 0);
+        Check($"... and find no row being laid out for later: {Early(12, 18, "measured", Cut)} of 7 were", Early(12, 18, "measured", Cut) == 0);
+        Frames(Rest);
+        Check("at rest again the next one is", Row("measured", 19) >= 0);
+        CloseRows("the list closes, with a heavy row ready");
+
+        OpenRows(RemoteKey.Blue, "another one, where Compose is in a hurry with the next row");
         for (var row = 1; row <= 9; row++) Down(row, Rest);
-        Check($"at rest a heavy row is laid out before its key too: {Early(7, 9, "measured")} of 3", Early(7, 9, "measured") == 3);
-        // Compose knows by now that a row takes longer than a frame. Row 10 is ready; the others would hold up the next key.
-        for (var row = 10; row <= 18; row++) Down(row, 8);
-        Check("keys in quick succession are all followed", Row("focused", 18) >= 0);
-        Check($"... and find no row being laid out for later: {Early(11, 18, "measured")} of 8 were", Early(11, 18, "measured") == 0);
+        Check($"at rest it is ready: {Early(7, 9, "measured")} of 3", Early(7, 9, "measured") == 3);
+        // The scrolling takes 12 frames.
+        for (var row = 10; row <= 18; row++) Down(row, 15);
+        Check($"in quick succession none is laid out for later: {Early(11, 18, "measured")} of 8 were", Row("focused", 18) >= 0 && Early(11, 18, "measured") == 0);
         Frames(Rest);
         Check("at rest again the next one is", Row("measured", 19) >= 0);
 

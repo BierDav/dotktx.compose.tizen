@@ -26,6 +26,9 @@ private const val HELD = 1_000_000_000L
 /** 64 frames. */
 private const val MOST_REFUSED = 6
 
+/** A lateness of 40 ms is one of 15 ms after as many calls, four seconds of them. */
+private const val FORGET = 256L
+
 /**
  * Composes and lays out the rows and cards that a list will show next, in the time that frames leave, so that the key which
  * scrolls there finds them ready. Compose's lists ask for them once they have been scrolled, and by themselves drop a row that
@@ -36,9 +39,13 @@ private const val MOST_REFUSED = 6
  * insert a composed row, or to lay it out, is one step each, and so are those of every card in it.
  *
  * Such a step can take longer than a whole frame, on a TV more often than not. It then waits until the remote is at rest and
- * the screen stands still, and is done by itself. So keys in quick succession, or a held one, never find it in their way: they
+ * the screen stands still, and is done by itself. So keys in quick succession, or a held one, do not find it in their way: they
  * scroll to a row that is not ready, and do its work themselves, as without all this. Only a first key after a rest can meet
  * it, and waits until this one step is over; if it goes on in the same direction, it would have had to do the step itself.
+ *
+ * Compose begins some steps whatever they take: the first of a kind, and all of a row that it expects in the next frame, or at
+ * the edge where the list came to rest. When one has been late, all work ends that much earlier while the remote is in use, and
+ * if this leaves nothing, there is none. It is forgotten slowly, within seconds: a garbage collection makes one late as well.
  *
  * All calls come on the thread that Compose runs on.
  */
@@ -50,7 +57,7 @@ internal class RowPreparation : PlatformPrefetchScheduler, PlatformPrefetchReque
     private var began = 0L
     private var deadline = 0L
 
-    /** By how much it was late last, less with each time it was not: Compose knows nothing of the first step of a kind. */
+    /** By how much work went on after its time was over. */
     private var late = 0L
 
     /** How often in a row every step was too long although the remote is at rest. Each time there is twice as much time. */
@@ -98,13 +105,9 @@ internal class RowPreparation : PlatformPrefetchScheduler, PlatformPrefetchReque
         work(urgent)
         work(others)
         val end = Stopwatch.GetTimestamp()
-        if (atRest) {
-            val tooLong = end - start < NOTHING && (urgent.isNotEmpty() || others.isNotEmpty())
-            refused = if (tooLong) minOf(refused + 1, MOST_REFUSED) else 0
-        } else {
-            refused = 0
-            late = maxOf(end - due, late - late / 8L)
-        }
+        val tooLong = end - start < NOTHING && (urgent.isNotEmpty() || others.isNotEmpty())
+        refused = if (atRest && tooLong) minOf(refused + 1, MOST_REFUSED) else 0
+        late = maxOf(if (start < deadline) end - deadline else 0L, late - late / FORGET)
         runs++
         longest = maxOf(longest, end - start)
     }
