@@ -31,7 +31,7 @@ which are open-source Tizen and not Samsung's TV build.
   x86-64 and Tizen 9.0 under QEMU.
 - The numbers of `RemoteKey` are those of `tvs_key`; the test checks both ends of the enum.
 - A NativeAOT scene puts a second .NET runtime into the process. Both install handlers for SIGSEGV and for the signal
-  that suspends threads. The stub cannot show whether they get along; the first NativeAOT scene has to.
+  that suspends threads. See "Two .NET runtimes in one process" below.
 
 ## Building
 
@@ -42,3 +42,67 @@ which are open-source Tizen and not Samsung's TV build.
   `TizenTpkUserIncludeFiles` with `TizenTpkSubDir="lib"` puts files into `lib/`.
 - Tizen's repository has no `System.Private.CoreLib.dll` for ARM. The QEMU setup uses Microsoft's of the same version,
   with ReadyToRun off, because the precompiled code in it is hard-float.
+
+## tizen-kotlin-hello
+
+- DotKt names C#-visible members exactly as in Kotlin (camelCase methods, `get_x` for `val x`); a C#
+  class can implement a Kotlin interface directly (`hello.LabelHost`). Top-level functions are on `<File>Kt`.
+- DotKt.Stdlib 0.9.37 + DotKtX.{Coroutines 0.9.16, AtomicFU, AndroidX.Compose.Runtime 0.1.4} use exactly
+  three .NET 9+ APIs (see `net8-compat.md`); everything else binds on .NET 8 after lowering assembly
+  reference versions.
+- A test host targeting a specific runtime needs `RollForward=LatestPatch`, not `Disable`. `Disable`
+  requires the exact `x.y.0` runtime.
+- The GitHub API is shared by all agents and gets secondary-rate-limited. CI therefore also pushes its logs
+  to `ci-results/*` branches, which `git fetch` can read over SSH.
+
+## Kotlin with NativeAOT (kotlin/, samples/kotlin-hello/HelloAot, samples/AotProbe)
+
+### Building for linux-armel
+
+- .NET publishes no NativeAOT for linux-armel, but its published ILCompiler accepts `--targetarch:armel` and the managed
+  linux-arm pack fits. Only the native static libraries must be built (two minutes in CI, release `ci-nativeaot-armel`).
+  `NativeAotArmel.targets` swaps them in. dotnet/runtime#132007 would add the target upstream.
+- Build them against Tizen 9.0's own packages (`eng/tizen-rootfs.py`). dotnet/runtime's armel image is a Tizen with glibc
+  2.40, and libraries built there do not load on a 9.0 TV.
+- glibc 2.30 has a 32-bit `time_t` on ARM. A static assertion in .NET's OpenSSL shim does not expect that; CI patches it to
+  set `g_libSslUses32BitTime`.
+- .NET 11, not 10: the ilc up to 10.0.16 crashes on DotKtX.Coroutines ("Specified cast is not valid" in
+  `IsReflectionBlocked`). It drops the type arguments of a delegate to an overridden generic virtual method. 11.0 has the fix.
+- `eng/check-armel.sh` checks soft-float, glibc and that nothing calls the kernel's user helpers.
+- An assembly name ignores case: a library `hellokotlin` that references `HelloKotlin.dll` confuses ilc.
+- .NET 11 names the output `lib<name>.so`, .NET 10 `<name>.so`.
+
+### What trimming and AOT break in DotKt code
+
+Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two kinds matter at run time, and
+`samples/kotlin-hello/AotRoots` writes an rd.xml against both (its README says how to use it):
+
+| Warning | At run time | Example |
+|---|---|---|
+| IL2060, IL3050 `starProjectionInvokeCapturedHelper` (MakeGenericMethod) | "is missing native code" | `CoroutineContext.minusKey`, `Array<Int>.sortWith`, `val x: Int by map`, `serializer<T>()` |
+| IL2075 `erased…Method`, `projected…` (members looked up by name) | "Missing MutableIterator member remove" | `LaunchedEffect`, `MutableSet<T> by set` |
+
+- The app's enums and value classes need code of their own. Pass the assembly's name to AotRoots.
+- kotlinx.serialization: explicit serializers work. The reified functions also need the serialization libraries, the stdlib
+  and the assembly with the `@Serializable` classes in `TrimmerRootAssembly`. With that and AotRoots, DotKtX.Serialization's
+  own test gives the same output as the JIT (61 of 61 checks, macOS arm64). Without the enum in AotRoots 59, with only the
+  app's assembly rooted 45, with nothing rooted 9.
+- `KotlinRootAll=true` in kotlin/SceneLib roots every Kotlin assembly: 19.8 instead of 5.5 MB for the demo scene (macOS arm64).
+- In MSBuild a list on the command line (`-p:X=a%3Bb`) stays one item. Write such lists in the project.
+- A type the JIT refuses to load (a class that lacks an interface's method) gives no warning in ilc. Direct calls work, a call
+  through the interface ends the process. So run a failing scenario on ordinary .NET 10 first.
+- The other warnings (equality, enums, value descriptions, map access) have not failed in the 14 probes of
+  `AotProbes.kt`, whose results CI compares with the JIT's.
+- An exception inside a composition is hidden if giving up the composition fails as well: the log then shows only the second.
+
+### Two .NET runtimes in one process
+
+- NativeAOT passes a SIGSEGV that is not its own on to the handler before it, so both sides can catch null dereferences.
+- `Stress.cs` makes both collect garbage while threads run managed code on both sides and cross the boundary. It passes on
+  x86-64, on macOS and on Tizen 9.0's .NET 6.0.9 under a patched QEMU. The TV has not been tried: that is what
+  samples/AotProbe is for.
+- Ordinary QEMU aborts in it (`(dc->base.pc_next & 1) == 0`), also with .NET 6.0.9 alone. CoreCLR 6 returns from its signal
+  with bit 0 (Thumb) set in the PC; an ARM CPU ignores that, QEMU does not. CI builds a QEMU that clears the bit.
+- Do not poll with `Volatile.Read(ref x)` in a loop that calls nothing else. Tizen's .NET 6.0.9 then hangs in the next garbage
+  collection, without any library of ours (7 of 7 runs under the patched QEMU). The same loop on a `volatile` field passes
+  (4 of 4). Whether the TV does the same is not known, and neither is the reason.
