@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- api-version is the platform version (9.0), not the TizenFX API level (12): a TV refuses a higher one than its own.
+     profile "tv" and type "dotnet" are what the .NET apps use that people run on Tizen 9 TVs. -->
+<manifest package="org.bierdav.tvprobe" version="1.1.0" api-version="9.0" xmlns="http://tizen.org/ns/packages">
+  <profile name="tv" />
+  <ui-application appid="org.bierdav.tvprobe" exec="TvProbe.dll" type="dotnet" multiple="false" nodisplay="false" taskmanage="true" launch_mode="single">
+    <label>TV Probe</label>
+    <icon>TvProbe.png</icon>
+  </ui-application>
+  <privileges>
+    <privilege>http://tizen.org/privilege/tv.inputdevice</privilege>
+  </privileges>
+</manifest>
