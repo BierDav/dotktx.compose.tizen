@@ -10,7 +10,7 @@ name: tizen-player
 
 on:
   push:
-    branches: [clr/player]
+    branches: [clr/player, clr/player-patched]
   workflow_dispatch:
 
 concurrency:
@@ -104,9 +104,9 @@ jobs:
         with: { dotnet-version: "8.0.x\n10.0.x" }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "21" }
-      - name: Fetch Compose UI's packages
+      - name: Fetch the patched DotKt and Compose UI's packages
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: eng/fetch-compose.sh
+        run: eng/fetch-packages.sh compose
       # JSON BIR is what the scanner below reads.
       - run: dotnet build kotlin/PlayerTest -c Release -o out/playertest -p:DotKtBirFormat=json
       - name: Look for what DotKt 0.9.41 is known to compile wrongly
@@ -126,10 +126,10 @@ jobs:
           dotnet build tests/PlayerSceneTest -c Release -o out/player-scene-test
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
-        with: { name: kotlin, path: "out/playertest\nout/playertest-roots.rd.xml\nout/player-scene-test" }
+        with: { name: kotlin, overwrite: true, path: "out/playertest\nout/playertest-roots.rd.xml\nout/player-scene-test" } # overwrite: a rerun must not get the first attempt's
       - name: Pack
         run: |
-          version=0.1.0-bierdav.${{ github.run_number }}
+          version=0.3.1-bierdav.${{ github.run_number }}
           for p in SceneApi player nucleus/MediaEngine nucleus/MediaPlayer; do
             dotnet pack kotlin/$p -c Release -o out/packages -p:PackageVersion=$version -p:IsPackable=true
           done
@@ -204,9 +204,26 @@ jobs:
       - name: In Tizen 9.0's own .NET
         run: timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/out/player-scene-test/PlayerSceneTest.dll" "$PWD/out/armel/libtvscene.so"
 
+  # The packages built with the patched DotKt: each version stays, because apps pin them.
+  publish-patched:
+    needs: [bridge, tpk, kotlin, x64, armel]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/clr/player-patched'
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: packages, path: out }
+      - name: Publish to release ci-clr-player-patched
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release view ci-clr-player-patched -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-clr-player-patched -R "$GITHUB_REPOSITORY" --prerelease --title "Player and SceneApi packages for patched DotKt" \
+              --notes "From the branch clr/player-patched: DotKtX.Compose.Tizen.SceneApi (version 3 of tvscene.h), DotKtX.Compose.Tizen.Player.Kt, DotKtX.Nucleus.MediaEngine and DotKtX.Nucleus.MediaPlayer, built with patched DotKt (release ci-clr-patched-sdk of BierDav/dotkt). Packages here are never replaced or removed. Not tried on a TV."
+          gh release upload ci-clr-player-patched -R "$GITHUB_REPOSITORY" out/*.nupkg
+
   publish:
     needs: [bridge, tpk, kotlin, x64, armel]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/clr/player'
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:
