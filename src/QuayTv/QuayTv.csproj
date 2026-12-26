@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tizen .NET TV app: the "tizen" workload (Samsung/Tizen.NET) turns this into a .tpk on build. -->
+  <!-- net6.0-tizen9.0: Samsung TVs run .NET 6 up to Tizen 9.0, and an assembly for .NET 8 does not load there.
+       TizenFX 12, which it compiles against, is the one Tizen 9.0 has. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0-tizen9.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <LangVersion>10</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>DotKtX.Compose.Tizen</RootNamespace>
+    <AssemblyName>QuayTv</AssemblyName>
+    <VersionPrefix>0.1.0</VersionPrefix>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Tizen" Version="2.88.9" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../TvScene/TvScene.csproj" />
+  </ItemGroup>
+
+  <!-- Native libraries we ship ourselves (libtvscene.so, libskiko.so; soft-float armel), placed in the TPK's lib/
+       and loaded by NativeLibraries.cs. -->
+  <ItemGroup>
+    <TizenTpkUserIncludeFiles Include="..\..\native\armel\*.so" TizenTpkSubDir="lib" />
+  </ItemGroup>
+
+</Project>
