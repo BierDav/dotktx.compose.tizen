@@ -22,7 +22,7 @@ internal static unsafe class Program
 
         IntPtr scene;
         Check("no parameters", Abi.tvs_init(null, &scene) == -3);
-        Check("another ABI version", Init(&scene, version: 1) == -2 && scene == IntPtr.Zero);
+        Check("another ABI version", Init(&scene, version: 2) == -2 && scene == IntPtr.Zero);
         Check("a struct that is too small", Init(&scene, size: 8) == -3);
         _noGl = true;
         Check("no GL functions", Init(&scene) == -4 && scene == IntPtr.Zero && Logged("GL functions are missing"));
@@ -71,7 +71,7 @@ internal static unsafe class Program
     {
         var callbacks = new Abi.HostCallbacks
         {
-            StructSize = (uint)sizeof(Abi.HostCallbacks), Log = &OnLog, Exit = &OnExit, OpenBrowser = &OnOpenBrowser, PlayerCommand = &OnPlayer, VideoRect = &OnVideo,
+            StructSize = (uint)sizeof(Abi.HostCallbacks), Log = &OnLog, Exit = &OnExit, OpenBrowser = &OnOpenBrowser, PlayerCommand = &OnPlayer, VideoRect = &OnVideo, TextInput = &OnTextInput,
         };
         delegate* unmanaged[Cdecl]<byte*, IntPtr> find = &GetProcAddress;
         var p = new Abi.InitParams
@@ -116,6 +116,7 @@ internal static unsafe class Program
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void OnExit(IntPtr ctx) => Interlocked.Increment(ref _callbacks);
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void OnOpenBrowser(IntPtr ctx, byte* url) => Interlocked.Increment(ref _callbacks);
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void OnPlayer(IntPtr ctx, Abi.PlayerCommand* c) => Interlocked.Increment(ref _callbacks);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void OnTextInput(IntPtr ctx, Abi.TextInput* r) => Interlocked.Increment(ref _callbacks);
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void OnVideo(IntPtr ctx, Abi.VideoRect* r) => Interlocked.Increment(ref _callbacks);
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]

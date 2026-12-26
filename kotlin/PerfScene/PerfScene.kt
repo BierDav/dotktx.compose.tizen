@@ -224,6 +224,8 @@ private class PerfScene(private val env: SceneEnvironment, private val model: Ho
 
     override fun playerState(state: ScenePlayerState) = scene.playerState(state)
 
+    override fun appEvent(event: Int) = scene.appEvent(event)
+
     override fun dispose() {
         scene.dispose()
         model.loader.shutdown()

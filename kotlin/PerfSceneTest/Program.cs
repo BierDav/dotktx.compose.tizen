@@ -207,6 +207,7 @@ internal static class Program
         public void Exit() { }
         public void OpenBrowser(string url) { }
         public void Player(PlayerCommand command) { }
+        public void TextInput(TextInputRequest request) { }
         public void SetVideoRect(VideoRect rect) { }
     }
 }

@@ -5,13 +5,11 @@
     <AssemblyName>ComposeScene</AssemblyName>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <DotKtKotcOptions>-opt-in=androidx.compose.ui.InternalComposeUiApi -opt-in=androidx.compose.ui.ExperimentalComposeUiApi</DotKtKotcOptions>
-    <!-- From BierDav/dotktx.compose, release ci-clr-compose-ui, put into ../packages (see NuGet.config). -->
-    <ComposeVersion Condition="'$(ComposeVersion)' == ''">0.2.0-bierdav.82</ComposeVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SceneApi/SceneApi.ktproj;../SkiaScene/SkiaScene.ktproj" />
     <ProjectReference Include="../player/Player.ktproj;../nucleus/MediaEngine/MediaEngine.ktproj;../nucleus/MediaPlayer/MediaPlayer.ktproj" />
-    <PackageReference Include="DotKtX.AndroidX.Compose.Ui;DotKtX.AndroidX.Compose.Foundation.Layout;DotKtX.AndroidX.Compose.Animation.Core" Version="[$(ComposeVersion)]" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Ui;DotKtX.AndroidX.Compose.Foundation;DotKtX.AndroidX.Compose.Foundation.Layout;DotKtX.AndroidX.Compose.Animation.Core" Version="[$(ComposeVersion)]" />
     <PackageReference Include="DotKtX.AndroidX.NavigationEvent.Compose" Version="[1.1.1-dotkt.$(ComposeVersion)]" />
   </ItemGroup>
 </Project>

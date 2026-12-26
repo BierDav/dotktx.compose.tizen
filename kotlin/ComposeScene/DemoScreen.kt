@@ -28,7 +28,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
@@ -41,12 +40,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -72,70 +71,63 @@ fun createComposeScene(environment: SceneEnvironment): TvScene = SkiaTvScene(env
 
 fun demoContent(environment: SceneEnvironment): ComposeContent {
     val font = FontFamily(Font("NotoSans-Medium", environment.resources.read("NotoSans-Medium-Latin.ttf")))
-    return ComposeContent(environment) { DemoScreen(font) }
+    val facts = TvFacts(environment)
+    return ComposeContent(environment, { facts.lowMemory() }) { DemoScreen(font, facts) }
 }
 
-private val LocalFont = staticCompositionLocalOf<FontFamily> { throw IllegalStateException("no font") }
+internal val LocalFont = staticCompositionLocalOf<FontFamily> { throw IllegalStateException("no font") }
 private val COUNT_COLORS = listOf(Color(0xFFC03030), Color(0xFF208040), Color(0xFF3050C0))
 private val BOX = Color(0xFF404860)
+private val ROW_KEYS = setOf(Key.ProgramYellow, Key.ProgramBlue, Key.ProgramGreen)
 
 /**
- * Six boxes that the arrows move between and OK activates, a panel and a dialog that Back closes, an animation, and a
- * video. ../ComposeSceneTest knows where everything is.
+ * Six boxes that the arrows move between and OK activates, a panel, a dialog and [KeyboardPage], which Back closes, an
+ * animation, and a video. The remote's yellow key opens [RowsPage], the blue one that with heavy rows, and the green one that
+ * with heavy rows and a focus that stays at its height. ../ComposeSceneTest knows where everything is.
  */
 @Composable
-fun DemoScreen(font: FontFamily) {
+fun DemoScreen(font: FontFamily, facts: TvFacts) {
     CompositionLocalProvider(LocalFont provides font) {
+        WatchLifecycle(facts)
         var count by remember { mutableStateOf(0) }
         var animated by remember { mutableStateOf(false) }
         var video by remember { mutableStateOf(false) }
         var panel by remember { mutableStateOf(false) }
         var dialog by remember { mutableStateOf(false) }
+        var keyboard by remember { mutableStateOf(false) }
+        var rows by remember { mutableStateOf<Key?>(null) }
         val background = remember { Brush.verticalGradient(listOf(Color(0xFF0D1226), Color(0xFF331A59))) }
 
-        Box(Modifier.fillMaxSize().drawBehind { drawRect(background) }) {
+        fun openRows(event: KeyEvent): Boolean {
+            if (event.type != KeyEventType.KeyDown || event.key !in ROW_KEYS) return false
+            rows = event.key
+            return true
+        }
+        Box(Modifier.fillMaxSize().onKeyEvent { openRows(it) }.drawBehind { drawRect(background) }) {
             Label("Compose from Kotlin: Äöß €", 28.sp, Modifier.offset(48.dp, 36.dp))
             Column(Modifier.offset(48.dp, 100.dp), Arrangement.spacedBy(24.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    FocusBox("Count $count", COUNT_COLORS[count % COUNT_COLORS.size], focusFirst = true) { count++ }
+                    FocusBox("Count $count", COUNT_COLORS[count % COUNT_COLORS.size], focusFirst = true, refocusAfter = rows != null) { count++ }
                     FocusBox(if (animated) "Stop" else "Animate") { animated = !animated }
                     FocusBox(if (video) "Stop video" else "Play video") { video = !video }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                     FocusBox("Panel", refocusAfter = panel) { panel = true }
                     FocusBox("Dialog") { dialog = true }
-                    FocusBox("Nothing") {}
+                    FocusBox("Keyboard", refocusAfter = keyboard) { keyboard = true }
                 }
             }
             if (video) Video(Modifier.offset(740.dp, 100.dp))
             Box(Modifier.offset(48.dp, 340.dp)) { if (animated) MovingDot() }
             if (panel) Panel(Modifier.offset(240.dp, 60.dp)) { panel = false }
+            if (keyboard) KeyboardPage(facts) { keyboard = false }
+            if (rows != null) RowsPage(heavy = rows != Key.ProgramYellow, still = rows == Key.ProgramGreen, { facts.logRow(it) }) { rows = null }
             if (dialog) Dialog(onDismissRequest = { dialog = false }) {
-                Box(Modifier.moveFocusHere().size(400.dp, 200.dp).drawBehind { drawRect(Color(0xFF106070)) }, Alignment.Center) {
+                Box(Modifier.size(400.dp, 200.dp).drawBehind { drawRect(Color(0xFF106070)) }, Alignment.Center) {
                     FocusBox("Close dialog", focusFirst = true) { dialog = false }
                 }
             }
         }
-    }
-}
-
-/**
- * For the content of a dialog or popup: the arrows move the focus in there. ClrComposeHost (build 81) moves it in the main
- * screen instead, behind the dialog. Remove this when it no longer does; ../ComposeSceneTest would notice.
- */
-@Composable
-private fun Modifier.moveFocusHere(): Modifier {
-    val focus = LocalFocusManager.current
-    return onKeyEvent {
-        val direction = when (it.key) {
-            Key.DirectionUp -> FocusDirection.Up
-            Key.DirectionDown -> FocusDirection.Down
-            Key.DirectionLeft -> FocusDirection.Left
-            Key.DirectionRight -> FocusDirection.Right
-            else -> return@onKeyEvent false
-        }
-        if (it.type == KeyEventType.KeyDown) focus.moveFocus(direction)
-        true
     }
 }
 
@@ -203,7 +195,7 @@ private fun FocusBox(
 
 /** Until foundation's BasicText is there. */
 @Composable
-private fun Label(text: String, size: TextUnit, modifier: Modifier = Modifier) {
+internal fun Label(text: String, size: TextUnit, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val font = LocalFont.current
     val measured = remember(measurer, text, size, font) { measurer.measure(text, TextStyle(color = Color.White, fontSize = size, fontFamily = font)) }

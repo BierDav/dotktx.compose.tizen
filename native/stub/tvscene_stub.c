@@ -7,6 +7,7 @@
  *   Back        not used: the host exits          card 2  the video in a rectangle / full screen
  *                                                 card 3  open a page in the TV's browser
  *                                                 card 4  exit, asked for from another thread
+ *   Red         types into a text field: logs what the keyboard sends, and hides it after its action key
  */
 #include "tvscene.h"
 
@@ -35,6 +36,8 @@ struct tvs_scene {
     int32_t phase, play_when_ready;
     int64_t position_ms, duration_ms;
     int64_t frames;
+    int32_t text_session;
+    int32_t text_revision;
     pthread_t exit_thread;
     int exit_thread_runs;
     void (*bind_framebuffer)(uint32_t target, uint32_t framebuffer);
@@ -84,6 +87,8 @@ int32_t tvs_init(const tvs_init_params *p, tvs_scene **out_scene) {
     }
     say(s, TVS_LOG_INFO, "stub: init %dx%d density %.2f data %s cache %s locale %s", (int)s->width, (int)s->height, s->density,
         or_none(p->data_dir), or_none(p->cache_dir), or_none(p->locale));
+    say(s, TVS_LOG_INFO, "stub: device %s time zone %s key %d bytes, first %d last %d offset %d", or_none(p->device_name), or_none(p->time_zone),
+        (int)p->storage_key_size, p->storage_key_size ? p->storage_key[0] : -1, p->storage_key_size ? p->storage_key[p->storage_key_size - 1] : -1, (int)p->utc_offset_minutes);
     *out_scene = s;
     return TVS_OK;
 }
@@ -151,6 +156,22 @@ static void command(tvs_scene *s, int32_t type, const char *url, int64_t positio
     s->host.player_command(s->host.ctx, &c);
 }
 
+static void text_input(tvs_scene *s, int32_t session, const char *text, int32_t start, int32_t end) {
+    tvs_text_input r;
+    memset(&r, 0, sizeof r);
+    r.struct_size = sizeof r;
+    r.session_id = session;
+    if (session) {
+        r.revision = ++s->text_revision;
+        r.layout = TVS_TEXT_URL;
+        r.action = TVS_ACTION_GO;
+        r.selection_start = start;
+        r.selection_end = end;
+        r.text = text;
+    }
+    s->host.text_input(s->host.ctx, &r);
+}
+
 static void *exit_later(void *p) {
     tvs_scene *s = p;
     s->host.exit(s->host.ctx);
@@ -203,6 +224,12 @@ int32_t tvs_key_event_received(tvs_scene *s, const tvs_key_event *e) {
     case TVS_KEY_ENTER:
         if (down && !e->is_repeat) press(s);
         return 1;
+    case TVS_KEY_RED:
+        if (down && !e->is_repeat) {
+            s->text_revision = 0;
+            text_input(s, ++s->text_session, "https://\xc3\xa4", 8, 9);
+        }
+        return 1;
     default:
         return 0;
     }
@@ -230,6 +257,22 @@ int32_t tvs_player_state_changed(tvs_scene *s, const tvs_player_state *p) {
     s->play_when_ready = p->play_when_ready;
     s->position_ms = p->position_ms;
     s->duration_ms = p->duration_ms;
+    return TVS_OK;
+}
+
+int32_t tvs_text_input_changed(tvs_scene *s, const tvs_text_input_state *p) {
+    say(s, TVS_LOG_INFO, "stub: text session %d revision %d event %d selection %d-%d %s", (int)p->session_id, (int)p->revision, (int)p->event,
+        (int)p->selection_start, (int)p->selection_end, or_none(p->text));
+    if (p->session_id != s->text_session) return TVS_OK;
+    if (p->event == TVS_TEXT_ACTION) text_input(s, 0, NULL, 0, 0);
+    /* A scene that does not want what was typed. */
+    if (p->event == TVS_TEXT_CHANGED && p->text && strcmp(p->text, "no") == 0) text_input(s, s->text_session, "yes", 3, 3);
+    return TVS_OK;
+}
+
+/* Another thread than the rest, so it touches nothing they change. */
+int32_t tvs_app_event(tvs_scene *s, int32_t type) {
+    say(s, TVS_LOG_INFO, "stub: app event %d", (int)type);
     return TVS_OK;
 }
 

@@ -14,10 +14,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.reflect.KClass
 
 enum class Suit { CLUBS, HEARTS, SPADES }
 
@@ -36,6 +38,20 @@ inline fun <reified T> nameOf(): String = T::class.simpleName ?: "?"
 inline fun <reified T> countOf(items: List<Any>): Int = items.count { it is T }
 
 data class Tagged(val tags: Map<String, String>, val cards: Map<String, Card>)
+
+// DotKt makes the entry by reflection, because the KClass may be of any subtype of K (as navigation3's `entry<K>` does).
+private data class Entry<K : Any>(val type: KClass<K>, val show: (K) -> String)
+
+private class Entries {
+    private val entries = mutableMapOf<KClass<*>, Entry<*>>()
+
+    fun <K : Any> add(type: KClass<out K>, show: (K) -> String) {
+        entries[type] = Entry(type, show)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun show(value: Any): String = (entries.getValue(value::class) as Entry<Any>).show(value)
+}
 
 class Lazy1 { val v by lazy { "lazy" } }
 
@@ -111,7 +127,10 @@ object AotProbes {
             val count: Int by from
             val ratio: Double by from
             val label: String by from
-            "$count $ratio $label"
+            // Here the map's type names the value type as well, not only the property's.
+            val four: Int by mapOf("four" to 4)
+            val suit: Suit by mapOf("suit" to Suit.HEARTS)
+            "$count $ratio $label $four $suit"
         },
         "enums" to { "${Suit.entries} ${Suit.valueOf("HEARTS").ordinal} ${enumValues<Suit>().size}" },
         "reified" to {
@@ -129,6 +148,13 @@ object AotProbes {
         "text" to {
             "${"a1b22".replace(Regex("[0-9]+"), "#")} ${"x,y".split(",")} ${"%".padStart(3)} ${1.5f} ${1e10} ${"42".toInt() + 1} " +
                 "${"nope".toIntOrNull()} ${Regex("(\\w)(\\d)").find("a7")?.groupValues}"
+        },
+        "generic objects" to {
+            val entries = Entries().apply {
+                add(Card::class) { "card ${it.rank}" }
+                add(String::class) { "text $it" }
+            }
+            "${entries.show(Card(Suit.CLUBS, 4, 1.0))} ${entries.show("a")}"
         },
         "lazy" to { Lazy1().v },
         "exceptions" to {
@@ -160,6 +186,16 @@ object AotProbes {
                 var n = 0
                 (1..50).map { launch(Dispatchers.Default) { m.withLock { n++ } } }.forEach { it.join() }
                 "$f ${gate.await()} $n"
+            }
+        },
+        "selecting a lock" to {
+            runBlocking {
+                val mutex = Mutex(locked = true)
+                val owner = Any()
+                val selected = async { select<String> { mutex.onLock(owner) { "locked ${it === mutex}" } } }
+                kotlinx.coroutines.yield()
+                mutex.unlock()
+                "${selected.await()} ${mutex.holdsLock(owner)}"
             }
         },
     )

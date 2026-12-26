@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using AotProbe;
 using DotKtX.Compose.Tizen.Host;
 using DotKtX.Compose.Tizen.Player;
+using Tizen.Applications;
 using Tizen.NUI;
 using Tizen.NUI.BaseComponents;
 
@@ -11,12 +13,16 @@ namespace ComposeScene;
 
 /// <summary>
 /// Shows kotlin/ComposeScene. A line at the bottom, outside the scene, says what its frames cost, or what went wrong, also
-/// in the start after a crash.
+/// in the start after a crash. While the TV's keyboard is used, it says what the TV reports of it: nothing else tells how
+/// this TV's keyboard behaves.
 /// </summary>
 internal sealed class Program : NUIApplication
 {
     private ComposeHost? _host;
     private PlayerBridge? _player;
+    private NativeScene? _native;
+    private readonly Queue<string> _keyboard = new();
+    private int _keyboardSecond = -100;
     private Measured? _scene;
     private Progress _progress = null!;
     private TextLabel _message = null!;
@@ -34,16 +40,18 @@ internal sealed class Program : NUIApplication
             NativeLibraries.Install();
             _progress.Note("loading libtvscene.so and libskiko.so");
             _player = new PlayerBridge(() => TizenMediaBackend.ForWindow(window), Log.Warn);
-            var services = new SceneServices(_player, Exit);
+            var textInput = new TextInput(() => new TizenTextField(window, KeyboardDid));
+            var services = new SceneServices(_player, Exit, textInput);
             var directories = Current.DirectoryInfo;
-            var scene = new NativeScene(new Shown(services, Say), directories.Data.TrimEnd('/'), directories.Cache.TrimEnd('/'), "de-AT");
+            var scene = _native = new NativeScene(new Shown(services, Say), directories.Data.TrimEnd('/'), directories.Cache.TrimEnd('/'), "de-AT", TizenDevice.Read());
             services.PlayerStateChanged += scene.SetPlayerState;
+            services.TextInputStateChanged += scene.SetTextInputState;
             _progress.Note("creating the GL view and drawing the first frames");
             _host = new ComposeHost(window, _scene = new Measured(scene), key =>
             {
                 if (key.Action == RemoteKeyAction.Up && key.Key is RemoteKey.Back or RemoteKey.Exit) Exit();
                 return true;
-            });
+            }, textInput);
         }
         catch (Exception e)
         {
@@ -75,8 +83,38 @@ internal sealed class Program : NUIApplication
         // Ten seconds without a crash count as working.
         if (++_seconds == 10) _progress.Note("drawing, more than 10 seconds after the start");
         // What the last run ended at stays readable for a while.
-        if (_scene != null && (_progress.DiedAt == null || _seconds > 15)) _message.Text = _scene.Report();
+        // What the keyboard did stays, too; the costs are measured on meanwhile.
+        var costs = _scene?.Report();
+        if (_seconds - _keyboardSecond < 20) return true;
+        if (costs != null && (_progress.DiedAt == null || _seconds > 15)) _message.Text = costs;
         return true;
+    }
+
+    /// <summary>On the UI thread.</summary>
+    private void KeyboardDid(string what)
+    {
+        _keyboard.Enqueue(what);
+        while (_keyboard.Count > 6) _keyboard.Dequeue();
+        _keyboardSecond = _seconds;
+        if (_said == null) _message.Text = string.Join(";  ", _keyboard);
+    }
+
+    protected override void OnPause()
+    {
+        _native?.AppEvent(AppEvent.Hidden);
+        base.OnPause();
+    }
+
+    protected override void OnResume()
+    {
+        base.OnResume();
+        _native?.AppEvent(AppEvent.Shown);
+    }
+
+    protected override void OnLowMemory(LowMemoryEventArgs e)
+    {
+        if (e.LowMemoryStatus is LowMemoryStatus.SoftWarning or LowMemoryStatus.HardWarning) _native?.AppEvent(AppEvent.LowMemory);
+        base.OnLowMemory(e);
     }
 
     /// <summary>On the UI thread. The first problem stays: later ones follow from it.</summary>
@@ -117,6 +155,7 @@ internal sealed class Program : NUIApplication
         public void OpenBrowser(string url) => _services.OpenBrowser(url);
         public void Player(PlayerCommand command) => _services.Player(command);
         public void SetVideoRect(VideoRect rect) => _services.SetVideoRect(rect);
+        public void TextInput(TextInputRequest request) => _services.TextInput(request);
     }
 
     /// <summary>Times the scene's frame calls. The GPU works on after them, so its time is not in here.</summary>

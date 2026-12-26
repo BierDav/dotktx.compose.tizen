@@ -129,6 +129,7 @@ internal sealed class Program : NUIApplication
         public void Exit() => OnUiThread(_exit);
         public void OpenBrowser(string url) { }
         public void Player(PlayerCommand command) { }
+        public void TextInput(TextInputRequest request) { }
         public void SetVideoRect(VideoRect rect) => OnUiThread(() => _video(rect));
 
         private void OnUiThread(Action action)

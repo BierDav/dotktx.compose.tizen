@@ -16,6 +16,7 @@ import org.jetbrains.skia.impl.RefCnt
 import tvscene.SceneEnvironment
 import tvscene.SceneKey
 import tvscene.ScenePlayerState
+import tvscene.SceneTextInputState
 import tvscene.TvScene
 
 private const val GL_SAMPLES = 0x80A9
@@ -59,9 +60,10 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
         // The host draws with GL between frames, so nothing Skia remembers about the state holds.
         context.resetGLAll()
         val surface = surfaceFor(framebuffer, width, height)
-        if (!content.draw(surface.canvas, timeNanos)) return false
-        context.flushAndSubmit(surface, false)
-        return true
+        val drawn = content.draw(surface.canvas, timeNanos)
+        if (drawn) context.flushAndSubmit(surface, false)
+        content.spareTime()
+        return drawn
     }
 
     /** The host may change the framebuffer from frame to frame. */
@@ -109,6 +111,10 @@ class SkiaTvScene(private val env: SceneEnvironment, createContent: (SceneEnviro
     private fun logObjects() = env.host.log(1, "skia objects: ${NativeReleaseQueue.liveCount} alive")
 
     override fun playerState(state: ScenePlayerState) = content.playerState(state)
+
+    override fun textInput(state: SceneTextInputState) = content.textInput(state)
+
+    override fun appEvent(event: Int) = content.appEvent(event)
 
     override fun dispose() {
         // Without its GL context Skia must not call GL any more, not even to free things.
