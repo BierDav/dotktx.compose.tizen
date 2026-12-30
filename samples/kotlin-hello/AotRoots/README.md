@@ -14,9 +14,16 @@ Reference types share one instantiation. Every value type needs its own: the too
 
     dotnet run --project AotRoots -- <directory with all Kotlin assemblies> <output rd.xml> [assembly | value type]...
 
-- `MyApp` (an assembly's name) adds its enums and value classes to the helpers with one type parameter. kotlinx.serialization
-  needs that for `Json.encodeToString(Color.RED)`.
-- `my.app.Color, MyApp` adds one type everywhere, about 50 KB. Use it when an exception names the type in a helper with several.
+- `MyApp` (an assembly's name) adds its enums and value classes. `listOf(Color.RED, Color.BLUE).sortedBy { … }` needs that, and
+  `Json.encodeToString(Color.RED)`. Helpers with several type parameters only get the types that some code uses as a type
+  argument, such as `List<Color>`, and two value types together only as they occur, such as `Map<Int, Color>`.
+- `my.app.Color, MyApp` adds one type everywhere, about 50 KB. Use it when an exception still names the type.
+
+Name the assemblies of your app, not the libraries. In a Material3 test program (19 MB on macOS arm64), naming the program and
+Material3 added 0.6 MB, naming all Compose assemblies 4.2 MB.
+
+Not covered: a call that takes different value types from several star-projected arguments, such as `f(map, list)` with a
+`Map<*, *>` and a `List<*>`.
 
 In the project that publishes:
 

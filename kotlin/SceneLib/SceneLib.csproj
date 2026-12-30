@@ -33,6 +33,11 @@
     <LinkerArg Include="-Wl,-rpath,'$ORIGIN'" Condition="!$([MSBuild]::IsOSPlatform('OSX'))" />
     <LinkerArg Include="-Wl,-rpath,@loader_path" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
   </ItemGroup>
+  <!-- A profiling build: tools/allocations/hook.c, compiled. -->
+  <ItemGroup Condition="'$(AllocationHook)' != ''">
+    <LinkerArg Include="$(AllocationHook)" />
+    <LinkerArg Include="-Wl,--wrap=RhpGcAlloc,--wrap=RhAllocateNewArray,--wrap=RhAllocateNewObject" />
+  </ItemGroup>
   <!-- Keeps every member of the Kotlin assemblies: what kotlinx.serialization's reified functions need, and the cure to
        try first when something is missing only under NativeAOT. docs/clr-notes.md has the cost. -->
   <ItemGroup Condition="'$(KotlinRootAll)' == 'true'">
