@@ -21,6 +21,18 @@
     <!-- Made by samples/kotlin-hello/AotRoots: generic helpers that DotKt only reaches through reflection. -->
     <RdXmlFile Include="$(KotlinRoots)" Condition="'$(KotlinRoots)' != ''" />
   </ItemGroup>
+  <ItemGroup Condition="'$(SceneResources)' != ''">
+    <EmbeddedResource Include="$(SceneResources)/*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+  <!-- Skia: SkikoDir has the libskiko.so to link with. Linked directly, so a function it lacks fails the build and not the
+       TV, and the loader finds it next to this library ($ORIGIN). -->
+  <ItemGroup Condition="'$(SkikoDir)' != ''">
+    <DirectPInvoke Include="skiko" />
+    <NativeLibrary Include="$(SkikoDir)/libskiko.so" Condition="!$([MSBuild]::IsOSPlatform('OSX'))" />
+    <NativeLibrary Include="$(SkikoDir)/libskiko.dylib" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+    <LinkerArg Include="-Wl,-rpath,'$ORIGIN'" Condition="!$([MSBuild]::IsOSPlatform('OSX'))" />
+    <LinkerArg Include="-Wl,-rpath,@loader_path" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+  </ItemGroup>
   <!-- Keeps every member of the Kotlin assemblies: what kotlinx.serialization's reified functions need, and the cure to
        try first when something is missing only under NativeAOT. docs/clr-notes.md has the cost. -->
   <ItemGroup Condition="'$(KotlinRootAll)' == 'true'">
@@ -33,5 +45,6 @@
       Lines="static class SceneFactory { public static global::tvscene.TvScene Create(global::tvscene.SceneEnvironment e) => global::$(SceneFactory)(e)%3B }" />
     <ItemGroup><Compile Include="$(_SceneFactoryFile)" /></ItemGroup>
   </Target>
+  <Import Project="../../eng/NativeAotVersion.targets" />
   <Import Project="../../samples/kotlin-hello/HelloAot/NativeAotArmel.targets" Condition="'$(Armel)' == 'true'" />
 </Project>

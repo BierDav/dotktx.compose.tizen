@@ -1,0 +1,262 @@
+name: scenes
+
+# kotlin/SkiaScene and kotlin/ComposeScene: libtvscene.so that draws with Skia, by itself and as a Compose UI, tested on
+# Mesa's software renderers without a screen.
+on:
+  push:
+    branches: [clr/aot]
+    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "eng/**", ".github/workflows/scenes.yml"]
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_AOT: 11.0.1
+
+jobs:
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      # Kept in a release of our own: the bindings' release only has their newest version.
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd kotlin/packages
+          gh release download ci-clr-compose-deps -R $GITHUB_REPOSITORY
+          sha256sum -c --quiet SHA256SUMS
+      - run: |
+          for s in Skia Compose; do
+            dotnet build kotlin/${s}Scene -c Release -o out/$s
+            dotnet run --project samples/kotlin-hello/AotRoots -- out/$s out/$s.rd.xml | tail -3
+          done
+          dotnet build kotlin/SkiaSceneTest -c Release -o out/SkiaTest
+          dotnet build kotlin/ComposeSceneTest -c Release -o out/ComposeJitTest -p:KotlinDir=$PWD/out/Compose
+          rm -r kotlin/ComposeSceneTest/obj
+          dotnet build kotlin/ComposeSceneTest -c Release -o out/ComposeTest
+          grep -ho 'tvscene[^ ]*' out/*.rd.xml | sort | uniq -c | head
+      - uses: actions/upload-artifact@v4
+        with: { name: kotlin, path: out }
+
+  # libskiko.so and the bindings must come from the same skiko sources: docs/clr-notes.md.
+  libskiko:
+    runs-on: ubuntu-latest
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - run: |
+          mkdir -p s/x64 s/armel
+          gh release download ci-clr-skia-deps -R $GITHUB_REPOSITORY
+          sha256sum -c SHA256SUMS
+          mv libskiko-linux-x64.so s/x64/libskiko.so; mv libskiko-linux-armel.so s/armel/libskiko.so
+      - uses: actions/upload-artifact@v4
+        with: { name: libskiko, path: s }
+
+  x64:
+    needs: [kotlin, libskiko]
+    runs-on: ubuntu-latest
+    strategy: &scenes
+      fail-fast: false
+      matrix:
+        include:
+          - { scene: Skia, factory: tvscene.skia.DemoContentKt.createSkiaScene }
+          - { scene: Compose, factory: tvscene.compose.DemoScreenKt.createComposeScene }
+    env: { LIBGL_ALWAYS_SOFTWARE: "1" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/download-artifact@v4
+        with: { name: libskiko, path: skiko }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "6.0.x\n10.0.x\n11.0.x" }
+      - name: Publish
+        run: |
+          rm -f kotlin/global.json
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -q && sudo apt-get install -yq libegl1 libgles2 libgl1 libgl1-mesa-dri libegl-mesa0 libfontconfig1 >/dev/null
+          s=${{ matrix.scene }}
+          dotnet publish kotlin/SceneLib -c Release -r linux-x64 -o out/x64 -p:KotlinDir=$PWD/out/$s -p:KotlinRoots=$PWD/out/$s.rd.xml \
+            -p:SceneFactory=${{ matrix.factory }} -p:SceneResources=$PWD/kotlin/SkiaScene/resources -p:SkikoDir=$PWD/skiko/x64 > publish.txt || { grep -v 'warning IL' publish.txt; exit 1; }
+          cp skiko/x64/libskiko.so out/x64/
+          ls -la out/x64; readelf -d out/x64/libtvscene.so | grep -E 'NEEDED|RUNPATH|RPATH'; mkdir -p pictures
+      - name: Test in .NET 6
+        if: matrix.scene == 'Skia'
+        run: DOTNET_ROLL_FORWARD=LatestPatch dotnet out/SkiaTest/SkiaSceneTest.dll out/x64/libtvscene.so 5000 pictures
+      - name: Test on .NET 10, without NativeAOT
+        if: matrix.scene == 'Compose'
+        run: |
+          cp skiko/x64/libskiko.so out/ComposeJitTest/
+          export DOTNET_ROLL_FORWARD=LatestPatch; T="timeout 500 dotnet out/ComposeJitTest/ComposeSceneTest.dll -"
+          $T memory 1080 30 >memory.txt 2>&1 & m=$!
+          code=0; $T ui 1080 || code=1
+          wait $m || code=1
+          cat memory.txt; exit $code
+      - name: Test in .NET 6
+        if: matrix.scene == 'Compose' && !cancelled()
+        run: |
+          export DOTNET_ROLL_FORWARD=LatestPatch; T="timeout 500 dotnet out/ComposeTest/ComposeSceneTest.dll out/x64/libtvscene.so"
+          $T memory 1080 30 >memory.txt 2>&1 & m=$!
+          $T contexts 1080 >contexts.txt 2>&1 & c=$!
+          code=0; $T ui 1080 pictures || code=1
+          wait $c || code=1; wait $m || code=1
+          cat contexts.txt memory.txt; exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "pictures-x64-${{ matrix.scene }}", path: pictures }
+
+  qemu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache@v4
+        id: cache
+        with: { path: qemu-arm, key: qemu-arm-10.2.1-thumb-pc-1 }
+      - name: Build qemu-arm with the PC masked on sigreturn
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build pkg-config libglib2.0-dev python3-venv flex bison
+          mkdir q && curl -sSfL https://download.qemu.org/qemu-10.2.1.tar.xz | tar -xJ -C q --strip-components=1
+          cd q
+          python3 - <<'P'
+          p = "linux-user/arm/signal.c"
+          s = open(p).read()
+          a = "    cpsr_write(env, cpsr, CPSR_USER | CPSR_EXEC, CPSRWriteByInstr);\n\n    err |= !valid_user_regs(env);"
+          assert s.count(a) == 1
+          s = s.replace(a, a.replace("\n\n", "\n    env->regs[15] &= env->thumb ? ~1u : ~3u;\n\n"))
+          open(p, "w").write(s)
+          P
+          ./configure --target-list=arm-linux-user --static --disable-system --disable-tools --disable-docs >/dev/null
+          ninja -C build qemu-arm && cp build/qemu-arm ..
+      - uses: actions/upload-artifact@v4
+        with: { name: qemu-arm, path: qemu-arm }
+
+  rootfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: rootfs-build.tar.gz
+          key: tizen9-rootfs-build-${{ hashFiles('eng/tizen-rootfs.py') }}
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libarchive-tools
+          # The packages eng/common/cross/tizen-fetch.sh of dotnet/runtime takes, from the 9.0 release.
+          python3 eng/tizen-rootfs.py 9.0 build gcc gcc-devel-static glibc glibc-devel libicu-devel libatomic linux-glibc-devel \
+            libgcc libstdc++-devel libunwind-devel lttng-ust-devel userspace-rcu-devel zlib-devel libopenssl11 \
+            libopenssl1.1-devel krb5-devel libcom_err-devel keyutils-devel tizen-release
+          tar -czf rootfs-build.tar.gz -C build .
+      - uses: actions/upload-artifact@v4
+        with: { name: rootfs, path: rootfs-*.tar.gz, compression-level: 0 }
+
+  armel:
+    needs: [kotlin, libskiko, rootfs, qemu]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy: *scenes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kotlin, path: out }
+      - uses: actions/download-artifact@v4
+        with: { name: libskiko, path: skiko }
+      - uses: actions/download-artifact@v4
+        with: { name: rootfs }
+      - uses: actions/download-artifact@v4
+        with: { name: qemu-arm }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 11.0.x }
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - name: Tools
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq lld llvm clang libarchive-tools >/dev/null
+          mkdir build pack && tar -xzf rootfs-build.tar.gz -C build
+          gh release download ci-nativeaot-armel -R $GITHUB_REPOSITORY -p "nativeaot-linux-armel-$DOTNET_AOT.tar.gz" -O - | tar -xz -C pack
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+      - name: Publish
+        run: |
+          rm -f kotlin/global.json
+          s=${{ matrix.scene }}
+          dotnet publish kotlin/SceneLib -c Release -r linux-arm -o out/armel -p:KotlinDir=$PWD/out/$s -p:KotlinRoots=$PWD/out/$s.rd.xml \
+            -p:SceneFactory=${{ matrix.factory }} -p:SceneResources=$PWD/kotlin/SkiaScene/resources -p:SkikoDir=$PWD/skiko/armel \
+            -p:RuntimeFrameworkVersion=$DOTNET_AOT -p:Armel=true -p:ArmelPackDir=$PWD/pack -p:SysRoot=$PWD/build > publish.txt || { grep -v 'warning IL' publish.txt; exit 1; }
+          cp skiko/armel/libskiko.so out/armel/
+          for l in tvscene skiko; do eng/check-armel.sh out/armel/lib$l.so 2.30; done
+          ls -la out/armel; readelf -d out/armel/libtvscene.so | grep -E 'NEEDED|RUNPATH|RPATH'
+      - uses: actions/upload-artifact@v4
+        with: { name: "armel-${{ matrix.scene }}", path: "out/armel/*.so" }
+      - name: Test in Tizen 9's own .NET 6.0.9
+        run: |
+          chmod +x qemu-arm; mkdir -p pictures; export QEMU=$PWD/qemu-arm
+          T="timeout 1300 tools/tizen9-armel/run.sh /tmp/tizen9 $PWD/out/${{ matrix.scene }}Test/${{ matrix.scene }}SceneTest.dll $PWD/out/armel/libtvscene.so"
+          if [ ${{ matrix.scene }} = Skia ]; then time $T 500 $PWD/pictures 270; exit; fi
+          # A frame of 1080 lines takes softpipe 6 s under QEMU.
+          $T memory 135 10 >memory.txt 2>&1 & m=$!
+          $T contexts 270 >contexts.txt 2>&1 & c=$!
+          code=0; time $T ui 540 $PWD/pictures || code=1
+          wait $c || code=1; wait $m || code=1
+          cat contexts.txt memory.txt; exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "pictures-armel-${{ matrix.scene }}", path: pictures }
+
+  # samples/SkiaScene, samples/ComposeScene: the scenes on a real TV.
+  tpk:
+    needs: armel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy: *scenes
+    env: { APP: "${{ matrix.scene }}Scene" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 8.0.x }
+      - uses: actions/download-artifact@v4
+        with: { name: "armel-${{ matrix.scene }}", path: "samples/${{ matrix.scene }}Scene/native" }
+      - uses: actions/cache@v4
+        with: { path: /tmp/tizen9/.rpms, key: "tizen9-armel-${{ hashFiles('tools/tizen9-armel/packages.txt') }}" }
+      - name: Install the Tizen workload
+        working-directory: "samples/${{ matrix.scene }}Scene"
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/Samsung/Tizen.NET/main/workload/scripts/workload-install.sh -o /tmp/workload-install.sh
+          # Not with sudo: that leaves a root-owned /tmp/.dotnet behind, and the next dotnet command fails on it.
+          sudo chown -R "$USER" "$DOTNET_ROOT"
+          bash /tmp/workload-install.sh -d "$DOTNET_ROOT"
+      - working-directory: "samples/${{ matrix.scene }}Scene"
+        run: dotnet build $APP.csproj -c Release
+      - name: Check the TPK
+        run: |
+          cp samples/$APP/bin/Release/net6.0-tizen9.0/*.tpk $APP.tpk
+          unzip -l $APP.tpk; unzip -p $APP.tpk tizen-manifest.xml
+          for f in bin/$APP.dll bin/DotKtX.Compose.Tizen.Scene.dll lib/libtvscene.so lib/libskiko.so shared/res/$APP.png tizen-manifest.xml; do
+            unzip -l $APP.tpk | grep -q " $f$" || { echo "::error::$f is missing"; exit 1; }
+          done
+          [ "$(unzip -l $APP.tpk | grep -c '\.dll$')" = ${{ matrix.scene == 'Skia' && 2 || 4 }} ] || { echo "::error::other assemblies than expected"; exit 1; }
+      - name: Compile its methods on Tizen 9.0's .NET
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user libarchive-tools >/dev/null
+          tools/tizen9-armel/fetch.sh /tmp/tizen9
+          dotnet build tests/TizenCompileCheck -c Release -v q
+          unzip -q $APP.tpk -d app
+          timeout 300 tools/tizen9-armel/run.sh /tmp/tizen9 "$PWD/tests/TizenCompileCheck/bin/Release/net6.0/TizenCompileCheck.dll" \
+            "$PWD"/app/bin/*.dll
+      - name: Sign it like the installer
+        env: { VERSION: 3.3.1 }
+        run: |
+          curl -sSfL "https://github.com/Apps2Samsung/Apps2Samsung/releases/download/v$VERSION/Apps2Samsung.Cli-v$VERSION-linux-x64.tar.gz" | tar xz
+          cli=$(find . -name apps2samsung-cli -type f | head -1)
+          "$cli" sign $APP.tpk -o signed.tpk --tizen-cert public --yes
+          for s in author-signature.xml signature1.xml; do unzip -p signed.tpk $s | grep -q libskiko.so; done
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.scene }}Scene.tpk", path: "${{ matrix.scene }}Scene.tpk" }

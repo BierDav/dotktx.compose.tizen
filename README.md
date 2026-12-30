@@ -21,6 +21,11 @@ remote and the video player, and drives that library through a C ABI: [`native/i
 | `samples/PlayerSample/` | a page that asks a TV what its player can do |
 | `native/stub/` | a scene in C that implements the ABI, to test the host without Kotlin |
 | `native/armel/` | native libraries bundled into the TPK's `lib/`; soft-float (armel), glibc 2.30 or older |
+| `kotlin/SceneApi/`, `kotlin/SceneLib/` | what a scene in Kotlin implements (`TvScene`), and the project that makes `libtvscene.so` from it |
+| `kotlin/SkiaScene/` | a scene that draws with Skia through skiko's Kotlin bindings; a real UI replaces its `SkiaContent` |
+| `kotlin/ComposeScene/` | a Compose UI as such a content (`ComposeContent`), with focus, a dialog, animations and a video |
+| `kotlin/DemoScene/` | a scene with a composition but without Skia |
+| `samples/AotProbe/`, `samples/SkiaScene/`, `samples/ComposeScene/` | TPKs that try the Kotlin library, the Skia scene and the Compose UI on a TV |
 | `tests/SceneAbiTest/` | compares both ends of the ABI: C# host against C stub |
 | `tests/TizenCompileCheck/` | compiles every method of an assembly on the .NET it runs on |
 | `tools/tizen9-armel/` | runs .NET code on Tizen 9.0's own armel .NET, under QEMU |

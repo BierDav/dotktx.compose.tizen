@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- kotlin/ComposeScene without a screen, with the remote's keys and the fake player. net6.0 like the TV, for the library
+       made by NativeAOT. With KotlinDir (the scene's assemblies) the scene runs in this process instead, on ordinary .NET. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <TargetFramework Condition="'$(KotlinDir)' != ''">net10.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <RollForward>LatestMajor</RollForward>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../SkiaSceneTest/HeadlessGl.cs;../SkiaSceneTest/Screen.cs;../../src/QuayTv/Host/PlayerBridge.cs" />
+    <ProjectReference Include="../../src/DotKtX.Compose.Tizen.Player.Core/DotKtX.Compose.Tizen.Player.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(KotlinDir)' == ''">
+    <Compile Remove="InProcess.cs" />
+    <ProjectReference Include="../../src/TvScene/TvScene.csproj" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(KotlinDir)' != ''">
+    <DefineConstants>$(DefineConstants);SCENE_IN_PROCESS</DefineConstants>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(KotlinDir)' != ''">
+    <Compile Include="../../src/TvScene/*.cs;../SceneLib/Exports.cs" />
+    <Reference Include="$(KotlinDir)/*.dll" Private="true" />
+    <EmbeddedResource Include="../SkiaScene/resources/*" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
