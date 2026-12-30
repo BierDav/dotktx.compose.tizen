@@ -1,0 +1,31 @@
+<Project>
+  <!-- Publishes for linux-armel (Tizen TVs: ARMv7, soft-float calling convention). .NET has no such RID for
+       NativeAOT, so this builds as linux-arm and swaps the three things that differ:
+         1. ilc gets targetarch armel (as it does for linux-bionic-arm);
+         2. the native static libraries come from ArmelPackDir (built by .github/workflows/nativeaot-armel.yml,
+            release ci-nativeaot-armel), the
+            managed ones still from the linux-arm pack;
+         3. the linker targets gnueabi with the Tizen root file system.
+       Use: dotnet publish -r linux-arm -p:Armel=true -p:ArmelPackDir=... -p:SysRoot=... (made by eng/tizen-rootfs.py) -->
+  <PropertyGroup>
+    <LinkerFlavor>lld</LinkerFlavor>
+    <CompressSymbols>false</CompressSymbols>
+  </PropertyGroup>
+  <Target Name="ArmelTargetArch" BeforeTargets="WriteIlcRspFileForCompilation">
+    <PropertyGroup>
+      <_targetArchitectureWithAbi>armel</_targetArchitectureWithAbi>
+    </PropertyGroup>
+  </Target>
+  <Target Name="ArmelLink" AfterTargets="SetupOSSpecificProps">
+    <Error Condition="!Exists('$(ArmelPackDir)/libRuntime.WorkstationGC.a')" Text="ArmelPackDir has no libRuntime.WorkstationGC.a: '$(ArmelPackDir)'" />
+    <ItemGroup>
+      <_ArmelFile Include="$(ArmelPackDir)/*.a;$(ArmelPackDir)/*.o" />
+      <!-- Same file names, other directory. -->
+      <_LinkerArgOld Include="@(LinkerArg)" />
+      <LinkerArg Remove="@(LinkerArg)" />
+      <LinkerArg Include="@(_LinkerArgOld->Replace('$(IlcFrameworkNativePath)', '$(ArmelPackDir)/'))" />
+      <!-- clang uses the last - -target. -->
+      <LinkerArg Include="--target=armv7l-tizen-linux-gnueabi" />
+    </ItemGroup>
+  </Target>
+</Project>
