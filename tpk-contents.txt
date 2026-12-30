@@ -1,0 +1,24 @@
+Archive:  org.bierdav.kotlinhello-1.0.0.tpk
+  Length      Date    Time    Name
+---------  ---------- -----   ----
+        0  2026-12-30 17:12   res/
+        0  2026-12-30 17:12   lib/
+     7323  2026-12-30 17:12   author-signature.xml
+     7431  2026-12-30 17:12   signature1.xml
+      465  2026-12-30 17:11   tizen-manifest.xml
+     3868  2026-12-30 17:12   HelloTv.deps.json
+        0  2026-12-30 17:12   shared/res/
+  2365952  2026-12-30 17:11   bin/DotKtX.AndroidX.Collection.dll
+     8704  2026-12-30 17:12   bin/HelloTv.dll
+    10752  2026-12-30 17:11   bin/DotKtX.AndroidX.Compose.Runtime.Annotation.dll
+    18968  2026-12-30 17:12   bin/HelloTv.pdb
+    39936  2026-12-30 17:11   bin/HelloKotlin.dll
+  6226432  2026-12-30 17:11   bin/DotKtX.AndroidX.Compose.Runtime.dll
+    11264  2026-12-30 17:11   bin/DotKt.Net8Shim.dll
+  4260352  2026-12-30 17:11   bin/DotKt.Stdlib.dll
+   102400  2026-12-30 17:11   bin/DotKtX.AtomicFU.dll
+    29184  2026-12-30 17:11   bin/DotKtX.AndroidX.Annotation.dll
+  2648064  2026-12-30 17:11   bin/DotKtX.Coroutines.dll
+      328  2026-12-30 17:12   bin/HelloTv.runtimeconfig.json
+---------                     -------
+ 15741423                     19 files

@@ -1,0 +1,7 @@
+
+Installed Workload Id      Manifest Version      Installation Source
+--------------------------------------------------------------------
+tizen                      10.0.126/8.0.400      SDK 8.0.400        
+
+Use `dotnet workload search` to find additional workloads to install.
+
