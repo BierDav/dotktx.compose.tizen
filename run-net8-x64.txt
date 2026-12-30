@@ -1,0 +1,15 @@
+harness on .NET 8.0.34 X64
+Error was captured in composition.
+System.InvalidOperationException: Could not execute the method because either the method itself or the containing type is not fully instantiated.
+   at androidx.compose.runtime.snapshots.SnapshotKt.takeNewSnapshot[T,$storage0](Func`2 block)
+   at androidx.compose.runtime.snapshots.GlobalSnapshot.dotkt$unsafe$221$takeNewSnapshot[__method0,__method1](SnapshotKt target, Func`2 arg0)
+   at androidx.compose.runtime.snapshots.GlobalSnapshot.takeNestedMutableSnapshot(Func`2 readObserver, Func`2 writeObserver)
+   at androidx.compose.runtime.snapshots.Snapshot.$Companion.takeMutableSnapshot(Func`2 readObserver, Func`2 writeObserver)
+   at androidx.compose.runtime.Recomposer.composeInitial(ControlledComposition composition, Func`3 content)
+Unhandled exception. System.InvalidOperationException: Could not execute the method because either the method itself or the containing type is not fully instantiated.
+   at androidx.compose.runtime.Recomposer.processCompositionError(Exception e, ControlledComposition failedInitialComposition, Boolean recoverable)
+   at androidx.compose.runtime.Recomposer.composeInitial(ControlledComposition composition, Func`3 content)
+   at androidx.compose.runtime.CompositionImpl.composeInitial(Func`3 content)
+   at androidx.compose.runtime.CompositionImpl.setContent(Func`3 content)
+   at hello.HelloCounter.start()
+   at Program.<Main>$(String[] args) in /home/runner/work/dotktx.compose.tizen/dotktx.compose.tizen/samples/kotlin-hello/HelloKotlin.Harness/Program.cs:line 8
