@@ -123,6 +123,7 @@ internal sealed class Program : NUIApplication
         public void Exit() => Tizen.Applications.CoreApplication.Post(_exit);
         public void OpenBrowser(string url) { }
         public void Player(PlayerCommand command) { }
+        public void TextInput(TextInputRequest request) { }
         public void SetVideoRect(VideoRect rect) { }
     }
 }

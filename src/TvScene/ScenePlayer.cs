@@ -65,6 +65,7 @@ public interface ISceneServices
     void OpenBrowser(string url);
     void Player(PlayerCommand command);
     void SetVideoRect(VideoRect rect);
+    void TextInput(TextInputRequest request);
 }
 
 /// <summary>The video player behind <see cref="ISceneServices"/>. The app calls it on its UI thread only.</summary>

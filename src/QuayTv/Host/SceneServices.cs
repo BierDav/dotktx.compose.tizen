@@ -13,10 +13,14 @@ internal sealed class SceneServices : ISceneServices
     private readonly ConcurrentQueue<Action> _work = new();
     private readonly IScenePlayer? _player;
     private readonly Action _exit;
+    private readonly TextInput? _textInput;
 
     /// <param name="player">null: this build has no player, and streams fail to open</param>
-    public SceneServices(IScenePlayer? player, Action exit)
+    /// <param name="textInput">null: this build has no keyboard, and it closes as soon as it is asked for</param>
+    public SceneServices(IScenePlayer? player, Action exit, TextInput? textInput = null)
     {
+        _textInput = textInput;
+        if (textInput != null) textInput.StateChanged += s => TextInputStateChanged?.Invoke(s);
         _player = player;
         _exit = exit;
         if (player != null) player.StateChanged += s => PlayerStateChanged?.Invoke(s);
@@ -24,6 +28,9 @@ internal sealed class SceneServices : ISceneServices
 
     /// <summary>Raised on any thread.</summary>
     public event Action<ScenePlayerState>? PlayerStateChanged;
+
+    /// <summary>Raised on any thread.</summary>
+    public event Action<TextInputState>? TextInputStateChanged;
 
     public void Log(int level, string message)
     {
@@ -70,6 +77,13 @@ internal sealed class SceneServices : ISceneServices
     public void SetVideoRect(VideoRect rect)
     {
         if (_player != null) OnUiThread(() => _player.SetVideoRect(rect));
+    }
+
+    public void TextInput(TextInputRequest request)
+    {
+        if (_textInput != null) OnUiThread(() => _textInput.Execute(request));
+        else if (request.SessionId != 0)
+            TextInputStateChanged?.Invoke(new TextInputState(request.SessionId, request.Revision, TextInputEvent.Closed, request.SelectionStart, request.SelectionEnd, request.Text));
     }
 
     private void OnUiThread(Action action)

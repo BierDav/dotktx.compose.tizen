@@ -17,6 +17,8 @@ namespace DotKtX.Compose.Tizen.Host
         public static int tvs_frame(IntPtr scene, FrameParams* p) => ((delegate* unmanaged[Cdecl]<IntPtr, FrameParams*, int>)&Exports.Frame)(scene, p);
         public static int tvs_key_event_received(IntPtr scene, KeyEvent* e) => ((delegate* unmanaged[Cdecl]<IntPtr, KeyEvent*, int>)&Exports.KeyEventReceived)(scene, e);
         public static int tvs_player_state_changed(IntPtr scene, PlayerState* s) => ((delegate* unmanaged[Cdecl]<IntPtr, PlayerState*, int>)&Exports.PlayerStateChanged)(scene, s);
+        public static int tvs_text_input_changed(IntPtr scene, TextInputState* s) => ((delegate* unmanaged[Cdecl]<IntPtr, TextInputState*, int>)&Exports.TextInputChanged)(scene, s);
+        public static int tvs_app_event(IntPtr scene, int type) => ((delegate* unmanaged[Cdecl]<IntPtr, int, int>)&Exports.AppEvent)(scene, type);
         public static void tvs_dispose(IntPtr scene) => ((delegate* unmanaged[Cdecl]<IntPtr, void>)&Exports.Dispose)(scene);
     }
 }

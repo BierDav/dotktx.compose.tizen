@@ -50,7 +50,7 @@ The video lies on a plane under the window, so what covers it must be transparen
 | `error`, `clearError()`, `VideoPlayerError.NetworkError` | `PlayerError` and exceptions, sorted into network, source, codec and unknown |
 | `onPlaybackEnded` | `PlaybackCompleted` |
 | `volume`, `playbackSpeed` | `Volume`; `SetPlaybackRate`. If the TV refuses a speed, playback goes on at the old one |
-| `tracks`, `selectTrack()`, `MediaTrack.type`, `.language`, `.label`, `.selected`, `TrackType` | `AudioTrackInfo`, `SubtitleTrackInfo`. TizenFX knows languages, not names |
+| `tracks`, `selectTrack()`, `MediaTrack.type`, `.language`, `.label`, `.selected`, `TrackType` | `AudioTrackInfo`, `SubtitleTrackInfo`. TizenFX knows languages, not names. A TV with Tizen 9.0 refused to count the tracks of a stream (`InvalidOperation`): then that list is empty, and the stream opens |
 | `clearTrackSelection(TrackType.TEXT)` | the player has no "off": we stop passing cues on |
 | `cues`, `subtitleTextStyle`, `subtitleBackgroundColor` | `SubtitleUpdated`; Quay draws |
 | `playback.positionMs`, `.durationMs`, `.seekToMillis()` | four times a second while playing; `SetPlayPositionAsync(…, accurate: true)`, one at a time, the last one wins |
@@ -127,6 +127,7 @@ To try a stream of your own server as well: `app_launcher -s org.bierdav.quaypla
 | | |
 |---|---|
 | `tests/PlayerBridgeTest` | the C# half: order of states, seeks, stalls, errors, many commands at once |
+| `tests/PlayerBackendTest` | `TizenMediaBackend` against a stand-in for TizenFX: a TV that does not tell about tracks, and errors that must stay errors |
 | `kotlin/PlayerTest` | a scene that uses Nucleus's API as Quay does, then Quay's own `PlayerSession`, `PlaybackRecovery` and `PlaybackStatus` from a commit of its repository. `kotlin/PlayerTestJit` runs it on .NET 10, `tests/PlayerSceneTest` as a native library |
 | `tests/PlayerPageTest` | the TV page's checks against the fake player, and its streams against ffmpeg |
 

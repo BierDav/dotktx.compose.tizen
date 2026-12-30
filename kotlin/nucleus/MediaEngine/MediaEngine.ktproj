@@ -20,7 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="../../player/Player.ktproj" />
     <ProjectReference Include="../../SceneApi/SceneApi.ktproj" />
-    <PackageReference Include="DotKtX.AndroidX.Compose.Runtime" Version="$(DotKtXComposeRuntimeVersion)" />
+    <PackageReference Include="DotKtX.AndroidX.Compose.Runtime" Version="$(DotKtXComposeUiVersion)" />
     <PackageReference Include="DotKtX.Coroutines" Version="$(DotKtXCoroutinesVersion)" />
     <PackageReference Include="DotKtX.AtomicFU" Version="$(DotKtXAtomicFUVersion)" />
   </ItemGroup>

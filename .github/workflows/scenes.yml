@@ -6,7 +6,7 @@ name: scenes
 on:
   push:
     branches: [clr/aot]
-    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/PerfScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "src/**", "tools/tizen9-armel/**", "tools/allocations/**", "eng/**", ".github/workflows/scenes.yml"]
+    paths: &paths ["kotlin/**", "samples/SkiaScene/**", "samples/ComposeScene/**", "samples/PerfScene/**", "samples/kotlin-hello/AotRoots/**", "samples/kotlin-hello/HelloAot/NativeAotArmel.targets", "samples/kotlin-hello/HelloAot/gc-signal.c", "src/**", "tools/tizen9-armel/**", "tools/allocations/**", "eng/**", ".github/workflows/scenes.yml"]
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -38,10 +38,7 @@ jobs:
         with: { dotnet-version: 10.0.x }
       # Kept in a release of our own: the bindings' release only has their newest version.
       - env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          cd kotlin/packages
-          gh release download ci-clr-perf-deps -R $GITHUB_REPOSITORY
-          sha256sum -c --quiet SHA256SUMS
+        run: eng/fetch-packages.sh all
       - run: |
           s=${{ matrix.scene }}
           dotnet build kotlin/${s}Scene -c Release -o out/$s
@@ -58,10 +55,12 @@ jobs:
           if [ $s = Perf ]; then
             # The posters are fixed, so that the scroll test's results compare.
             tar -xzf kotlin/packages/posters.tar.gz -C out/resources/Perf
-            echo "$(git log -1 --format=%h), Compose $(ls kotlin/packages | sed -n 's/^DotKtX.AndroidX.Compose.Ui.\([0-9].*\).nupkg$/\1/p')" > out/resources/Perf/build.txt
+            echo "$(git log -1 --format=%h), DotKt $(sed -nE 's/.*"DotKt.Sdk": "(.*)".*/\1/p' kotlin/global.json), Compose $(ls kotlin/packages | sed -n 's/^DotKtX.AndroidX.Compose.Ui.\([0-9].*\).nupkg$/\1/p')" > out/resources/Perf/build.txt
             cat out/resources/Perf/build.txt
           fi
           dotnet build kotlin/${s}SceneTest -c Release -o out/${s}Test
+          # For apps with a scene of their own; higher than tizen-player.yml's 0.1.0, which has version 2 of the ABI.
+          if [ $s = Skia ]; then dotnet pack kotlin/SceneApi -c Release -o out/packages -p:PackageVersion=0.3.0-bierdav.${{ github.run_number }} -p:IsPackable=true; fi
       - uses: actions/upload-artifact@v4
         with: { name: "kotlin-${{ matrix.scene }}", path: out }
 
@@ -110,18 +109,22 @@ jobs:
           cp skiko/x64/libskiko.so out/ComposeJitTest/
           export DOTNET_ROLL_FORWARD=LatestPatch; T="timeout 500 dotnet out/ComposeJitTest/ComposeSceneTest.dll -"
           $T memory 1080 30 >memory.txt 2>&1 & m=$!
+          $T keyboard 1080 >keyboard.txt 2>&1 & k=$!
+          $T rows 540 >rows.txt 2>&1 & r=$!
           code=0; $T ui 1080 || code=1
-          wait $m || code=1
-          cat memory.txt; exit $code
+          wait $k || code=1; wait $r || code=1; wait $m || code=1
+          cat keyboard.txt rows.txt memory.txt; exit $code
       - name: Test in .NET 6
         if: matrix.scene == 'Compose' && !cancelled()
         run: |
           export DOTNET_ROLL_FORWARD=LatestPatch; T="timeout 500 dotnet out/ComposeTest/ComposeSceneTest.dll out/x64/libtvscene.so"
           $T memory 1080 30 >memory.txt 2>&1 & m=$!
           $T contexts 1080 >contexts.txt 2>&1 & c=$!
+          $T keyboard 1080 pictures >keyboard.txt 2>&1 & k=$!
+          $T rows 540 pictures >rows.txt 2>&1 & r=$!
           code=0; $T ui 1080 pictures || code=1
-          wait $c || code=1; wait $m || code=1
-          cat contexts.txt memory.txt; exit $code
+          wait $k || code=1; wait $r || code=1; wait $c || code=1; wait $m || code=1
+          cat keyboard.txt rows.txt contexts.txt memory.txt; exit $code
       - name: Test in .NET 6
         if: matrix.scene == 'Perf'
         run: DOTNET_ROLL_FORWARD=LatestPatch timeout 900 dotnet out/PerfTest/PerfSceneTest.dll out/x64/libtvscene.so 1080 17 pictures 3
@@ -256,9 +259,11 @@ jobs:
           # A frame of 1080 lines takes softpipe 6 s under QEMU.
           $T memory 135 10 >memory.txt 2>&1 & m=$!
           $T contexts 270 >contexts.txt 2>&1 & c=$!
+          $T keyboard 270 $PWD/pictures >keyboard.txt 2>&1 & k=$!
+          $T rows 135 $PWD/pictures >rows.txt 2>&1 & r=$!
           code=0; time $T ui 540 $PWD/pictures || code=1
-          wait $c || code=1; wait $m || code=1
-          cat contexts.txt memory.txt; exit $code
+          wait $k || code=1; wait $r || code=1; wait $c || code=1; wait $m || code=1
+          cat keyboard.txt rows.txt contexts.txt memory.txt; exit $code
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "pictures-armel-${{ matrix.scene }}", path: pictures }

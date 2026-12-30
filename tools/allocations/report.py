@@ -19,7 +19,9 @@ for line in open(directory / "symbols.txt"):
     addresses.append(int(address, 16)); names.append(name)
 
 RUNTIME = "DotKt_Stdlib_DotKt_Runtime_CompilerServices_"
-READS = re.compile(r"StarProjectionRuntimeKt__(projected|erased|mutable|findErased|isIndependent|preferredColl)|canUseExactMutable")
+# With the names of DotKt 0.9.41 and of its patched builds, which remember the view that a read needs per type.
+READS = re.compile(r"StarProjectionRuntimeKt__(projected|erased|mutable|findErased|isIndependent|preferredColl|select|invokeProjected|rawList)"
+                   r"|canUseExactMutable|ProjectedView|RuntimeTypeViews")
 OWNERS = [("DotKt_Stdlib_", "stdlib"), ("DotKtX_JetBrains_Skiko", "skiko bindings"), ("DotKtX_AndroidX", "Compose"), ("DotKtX_Coil3", "coil, okio"),
           ("DotKtX_Okio", "coil, okio"), ("DotKtX_Coroutines", "coroutines, atomicfu"), ("DotKtX_AtomicFU", "coroutines, atomicfu"),
           ("PerfScene_", "the scene"), ("ComposeScene_", "the scene"), ("SkiaScene_", "the scene"), ("SceneApi", "the scene"), ("tvscene", "the scene")]

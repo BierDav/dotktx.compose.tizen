@@ -1,7 +1,7 @@
 # Notes: Tizen TV host
 
-Nothing here has run on a TV yet. "Tizen 9.0 under QEMU" means the public Tizen 9.0 armel packages (tools/tizen9-armel),
-which are open-source Tizen and not Samsung's TV build.
+Quay and the garbage collection tests have run on a Samsung TV with Tizen 9.0. "Tizen 9.0 under QEMU" means the public
+Tizen 9.0 armel packages (tools/tizen9-armel). Their CoreCLR handles signals differently from Samsung's build.
 
 ## The TV's .NET
 
@@ -30,8 +30,32 @@ which are open-source Tizen and not Samsung's TV build.
 - No float is passed by value, so a call is the same for both ARM calling conventions. tests/SceneAbiTest passes on arm64,
   x86-64 and Tizen 9.0 under QEMU.
 - The numbers of `RemoteKey` are those of `tvs_key`; the test checks both ends of the enum.
-- A NativeAOT scene puts a second .NET runtime into the process. Both install handlers for SIGSEGV and for the signal
+- A host of version 3 runs scenes of versions 1 and 2: structs only grow at the end and carry their size, and the host does
+  not call or expect what the scene's version lacks. CI builds the stubs of the old versions from git and runs all three.
+- `tvs_app_event` is the only function for any thread. The GL thread may stand still while the app is hidden, but an app has
+  to save its state then. It returns when the scene has reacted, so the host must not hold a lock that a frame needs.
+- A NativeAOT scene puts a second .NET runtime into the process. Both try to install handlers for SIGSEGV and for the signal
   that suspends threads. See "Two .NET runtimes in one process" below.
+
+## The TV's keyboard
+
+Read in TizenFX 12 and DALi 2.3.45, and tried only against a fake keyboard (tests/SceneAbiTest/FakeTextField.cs). The
+Keyboard page of ComposeScene.tpk is for trying it on a TV; the line at the bottom says what the TV reports.
+
+- A NUI app gets the keyboard above its GL window through a text control. `InputMethodContext` alone can show it, but not
+  choose its layout or action key, because `ApplyOptions` is internal in TizenFX 12. So the host has an invisible `TextField`.
+  It needs a size, since DALi reports changed text when it lays the control out. Its `MaxLength` is 50 unless set.
+- Order of a key: the window's `InterceptKeyEvent`, the focused control (first the keyboard, then `View.KeyEvent`, then the
+  control itself), and `Window.KeyEvent` only for what is left. A focused `TextField` takes most keys, but arrows at the
+  ends of its text come through. So `ComposeHost` decides in `InterceptKeyEvent` who owns a key (`TextInput.IsForScene`):
+  whoever got the press also gets its repeats and its release, or the OK that opens the keyboard would type on it.
+- The keyboard options are only applied when the control gains the focus, which also shows the keyboard. Another field means
+  giving the focus up and taking it again.
+- DALi counts characters in code points, C# and Kotlin in UTF-16 units; `CodePoints` converts.
+- The host cannot find out which part of the text is still being composed, so the ABI has no composing range.
+- According to Samsung's guide for web apps, the keyboard's Done arrives as the key `Select` and Cancel as `Cancel`. Whether
+  that holds for .NET apps only a TV can tell. `Return` and Back work, too.
+- `SecureRepository` refuses to save over an existing alias, and `Save` needs a `Policy`.
 
 ## Building
 
@@ -101,10 +125,23 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 
 ### Two .NET runtimes in one process
 
-- NativeAOT passes a SIGSEGV that is not its own on to the handler before it, so both sides can catch null dereferences.
+- **The garbage collectors must not share a signal on a TV.** Both stop their threads with the first real-time signal (34), and
+  NativeAOT passes each one on to CoreCLR. A TV's CoreCLR (Tizen 9.0, .NET 6.0.9) then clears a flag in its own `Thread` without looking
+  whether there is one (`CheckActivationSafePoint`, libcoreclr.so +0x18eeda: `strb r0, [r5, #0x44d]` with r5 = 0). On a thread that only
+  the library knows, the app dies: seen on a TV within 4 s to 3 minutes of normal use, and at once with constant collections. Tizen's
+  public CoreCLR of the same version, the one for QEMU, does not have this. `samples/kotlin-hello/HelloAot/gc-signal.c` gives the library
+  signal 35. With it 3 million rounds passed on the TV. Quay also survived 20 starts with forced collections and 15 minutes on its sign-in page.
+- `eng/check-armel.sh` rejects a dynamic import of `__libc_current_sigrtmin`. Its absence alone cannot tell which signal a runtime uses.
+  When updating NativeAOT, check the linked code again in case the runtime switched to a constant or another function. Check the
+  handlers and thread masks on the TV as well, especially with other users of real-time signals such as LTTng timers.
+- **A null dereference in the library ends the app on a TV**, though NativeAOT would make an exception out of it, as it does everywhere
+  else: the TV's kernel ignores every new handler for SIGSEGV, SIGBUS, SIGABRT and SIGILL once CoreCLR has set its own. The call returns
+  0, also as a plain system call, and nothing changes. Only "default" is accepted, and then not even CoreCLR's handler can come back.
+  SIGFPE and the real-time signals can be set. CoreCLR does not know the library's code and calls Samsung's handler, which prints
+  "DotNET onSigsegv called on <app> / <thread>" to the standard error and ends the process.
+- NativeAOT passes a SIGSEGV that is not its own on to the handler before it, so elsewhere both sides can catch null dereferences.
 - `Stress.cs` makes both collect garbage while threads run managed code on both sides and cross the boundary. It passes on
-  x86-64, on macOS and on Tizen 9.0's .NET 6.0.9 under a patched QEMU. The TV has not been tried: that is what
-  samples/AotProbe is for.
+  x86-64, on macOS and on Tizen 9.0's .NET 6.0.9 under a patched QEMU. On a TV a similar test passes with the signal of its own.
 - Ordinary QEMU aborts in it (`(dc->base.pc_next & 1) == 0`), also with .NET 6.0.9 alone. CoreCLR 6 returns from its signal
   with bit 0 (Thumb) set in the PC; an ARM CPU ignores that, QEMU does not. CI builds a QEMU that clears the bit.
 - Do not poll with `Volatile.Read(ref x)` in a loop that calls nothing else. Tizen's .NET 6.0.9 then hangs in the next garbage
@@ -113,9 +150,9 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 
 ## Skia from Kotlin (kotlin/SkiaScene, samples/SkiaScene)
 
-- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81 and .82, whose imports are the same) and `libskiko-linux-armel.so` match: all 965 imported functions are
+- The bindings (DotKtX.JetBrains.Skiko 0.2.0-bierdav.81 to .89, whose imports are the same) and `libskiko-linux-armel.so` match: all 965 imported functions are
   exported, and both come from the same skiko sources (Skia m159), although the versions in their names differ. Their
-  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-perf-deps`.
+  releases only keep the newest build, so CI takes them from our own releases `ci-clr-skia-deps` and `ci-clr-scene-deps-94`.
 - `DirectPInvoke` for `skiko` plus linking against `libskiko.so` makes a missing function a build error. `libtvscene.so` finds
   the library beside itself (RUNPATH `$ORIGIN`).
 - `org_jetbrains_skiko_clr_GLInterface_makeAssembled` takes the host's `tvs_get_proc_address` as it is. skiko's Kotlin API has
@@ -145,11 +182,31 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
   100 KB that a drawn frame allocates comes from there.
 - Keys: the UI gets every key first. What it leaves of the arrows moves the focus. Back that it leaves goes to
   `navigationevent` when released, which is what `NavigationBackHandler` and dialogs listen to, and otherwise to the host.
-- `ClrComposeHost` (build 81) moves the focus with an arrow in the main screen even while a dialog or popup is open. Until
-  that is fixed, a dialog's content needs `moveFocusHere()` of `DemoScreen.kt`.
+- Text fields need build 85 or newer; before, they threw on first use. The focus alone does not open the TV's keyboard,
+  because it covers the screen and takes the arrows, so nobody could move past a field. OK does. While it is closed, arrows
+  leave the field instead of moving its cursor. The action key runs the field's keyboard action one frame later, when the
+  app has the newest text, and closes the keyboard unless the action moves on to the next field.
+- An app may refuse or change what is typed. If the field still differs from the keyboard's text after 0.2 s, the keyboard
+  gets the field's. Each such change has a revision, and what was typed before it is ignored.
+- `LocalSoftwareKeyboardController.show()` does not reach the keyboard in this Compose, `hide()` does.
+- The app's life arrives as the lifecycle: hidden is CREATED, shown is RESUMED. An `ON_PAUSE` observer has run when the
+  host's call returns. While hidden, no frames come, so `Dispatchers.Main` runs on pool threads, one block at a time.
 - When a scene is disposed, a garbage collection runs before Skia's context closes. Otherwise the last screen's textures and
   about 40 objects per scene wait for the next full collection.
 - A panel that takes the focus must give it back itself when it closes; a `Dialog` does that by itself.
+- A `LazyColumn` or `LazyRow` composes what comes in when the key scrolls there, unless the host's `PlatformContext` has a
+  `prefetchScheduler`; Compose's own forgets every request. `RowPreparation` is one: it works at the end of a frame call, after
+  the picture has been submitted (`SkiaContent.spareTime`).
+  - Keys wait in the host for the next frame call, so only work that goes on after that is due delays one.
+  - Compose composes in slices, but inserts and lays out a row in one step each, and tells how long that took on average only to
+    itself. A step that does not fit is refused, for ever if the time offered never grows. So when the remote has been at rest
+    for 0.3 s and nothing is drawn, the time doubles from call to call until the step runs.
+  - Some steps begin whatever they take: the first of a kind, and all of a row that Compose thinks is needed in the next frame. That
+    includes the row behind the edge when a list comes to rest with a row exactly there. When one has run late, `RowPreparation`
+    leaves that much room while keys come, and forgets it over seconds.
+  - The lists ask once they have been scrolled, not when they appear. So the first row that comes in is never ready.
+  - It needs Compose build 91 or newer: before, `PausedComposition.resume` throws "Unexpected state change".
+  - The Info key logs how many requests were done, in how many calls, and the longest one.
 
 ## Measuring Compose (kotlin/PerfScene, samples/PerfScene)
 
@@ -177,6 +234,21 @@ Nearly all warnings are in DotKt.Stdlib's `StarProjectionRuntimeKt`. These two k
 - In CI compare the memory, not the times: between two runs on different machines the median went from 1.4 to 2.7 ms, while the
   memory per frame stayed within 4 KB.
 - `libtvscene.so` is 19.7 MB on armel, with foundation, coil and 4 MB of posters.
+
+- The same with patched DotKt (release `ci-clr-perf-scene-2`, an app of its own so that a TV can have it beside the first).
+  Compose build 89 with DotKt 0.9.41 still allocated about 1,530 KB, so the gain is DotKt's:
+
+| | 0.9.42-bierdav.5, Compose 91, coil .23 | 0.9.42-bierdav.6, Compose 94, coil .25 |
+|---|---|---|
+| managed memory per drawn frame, x64 | 337 KB | 261 KB |
+| managed memory per drawn frame, armel in QEMU | 487 KB | 341 KB |
+| garbage collections in the run, and pauses, x64 | 39/10/8, 0.17 s | 32/10/8, 0.17 s |
+| the same, armel | 121/26/4, 0.8 s | 82/14/4, 0.9 s |
+| of the x64 memory: DotKt | 197 KB | 122 KB |
+
+- What is left of build 6 on x64: DotKt 122 KB, Compose 87, coil and okio 21, coroutines 16, skiko's bindings 14. The largest part
+  of DotKt's is `CoroutineContext.plus`, which still calls `minusKey` by reflection (44 KB, nearly all of it when a coroutine is
+  created). Build 6 no longer looks up a mutable iterator's methods for `kotlinFunctionObject`, which was 65 KB in build 5.
 
 ### What allocates the 1,530 KB per frame
 

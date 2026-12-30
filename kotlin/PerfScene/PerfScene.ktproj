@@ -4,8 +4,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>PerfScene</AssemblyName>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
-    <ComposeVersion Condition="'$(ComposeVersion)' == ''">0.2.0-bierdav.82</ComposeVersion>
-    <CoilVersion Condition="'$(CoilVersion)' == ''">0.1.0-bierdav.20</CoilVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SceneApi/SceneApi.ktproj;../SkiaScene/SkiaScene.ktproj;../ComposeScene/ComposeScene.ktproj" />

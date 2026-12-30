@@ -2,7 +2,7 @@
 """make-posters.py <directory>: 40 made-up film posters, 500x750 JPEG like TMDB's w500, for kotlin/PerfScene.
 
 The scroll test decodes them, so its results only compare if the files are the same. CI therefore takes them from the
-release ci-clr-perf-deps and does not run this. Needs Pillow and numpy.
+release ci-clr-scene-deps-<Compose build> and does not run this. Needs Pillow and numpy.
 """
 import pathlib, sys
 import numpy as np

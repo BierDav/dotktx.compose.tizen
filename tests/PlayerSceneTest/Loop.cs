@@ -66,6 +66,7 @@ internal sealed class Loop : ISceneServices, IDisposable
     public void Exit() { }
     public void OpenBrowser(string url) { }
     public void Player(PlayerCommand command) => OnUi(() => _bridge.Execute(command));
+    public void TextInput(TextInputRequest request) { }
     public void SetVideoRect(VideoRect rect) => OnUi(() => _bridge.SetVideoRect(rect));
 
     private void OnUi(Action action)

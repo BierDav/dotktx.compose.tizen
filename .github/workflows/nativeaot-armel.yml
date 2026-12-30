@@ -113,7 +113,9 @@ jobs:
       - run: dotnet build samples/kotlin-hello/HelloAot.Harness -c Release -o out/harness
       - run: dotnet run --project samples/kotlin-hello/AotRoots -- out/net10 out/roots.rd.xml HelloKotlin
       # libtvscene.so (native/include/tvscene.h) in Kotlin, and its tests.
-      - run: |
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          eng/fetch-packages.sh sdk
           dotnet build kotlin/DemoScene -c Release -o out/scene
           dotnet run --project samples/kotlin-hello/AotRoots -- out/scene out/scene-roots.rd.xml DemoScene
           dotnet build tests/SceneAbiTest -c Release -o out/scene-abi-test
@@ -153,7 +155,7 @@ jobs:
           dotnet publish kotlin/SceneLib -c Release -r linux-x64 -p:KotlinDir=$PWD/out/scene -p:KotlinRoots=$PWD/out/scene-roots.rd.xml -o out/x64-scene 2>&1 | grep -v 'warning IL'
           ls -la out/x64-scene
           export DOTNET_ROLL_FORWARD=LatestPatch
-          dotnet out/scene-abi-test/SceneAbiTest.dll $PWD/out/x64-scene/libtvscene.so
+          dotnet out/scene-abi-test/SceneAbiTest.dll $PWD/out/x64-scene/libtvscene.so 3
           dotnet out/scene-lib-test/SceneLibTest.dll $PWD/out/x64-scene/libtvscene.so
       - uses: actions/upload-artifact@v4
         if: always()
@@ -217,7 +219,8 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -yq lld llvm clang
           for d in build run; do mkdir $d && tar -xzf rootfs-$d.tar.gz -C $d; done
           for f in pack/*.a pack/*.o; do
-            ! readelf -A "$f" 2>/dev/null | grep -q 'Tag_ABI_VFP_args: VFP registers' || { echo "HARD-FLOAT: $f"; exit 1; }
+            attributes=$(readelf -A "$f")
+            [[ $attributes != *"Tag_ABI_VFP_args: VFP registers"* ]] || { echo "HARD-FLOAT: $f"; exit 1; }
           done
       - name: Publish
         run: |
@@ -235,6 +238,9 @@ jobs:
           ls -la out/armel
       - name: ABI, glibc and kernel helper check
         run: eng/check-armel.sh out/armel/$LIB 2.30
+      - name: Check the GC signal on an incremental publish
+        if: matrix.app == 'hello'
+        run: eng/test-gc-signal.sh ${{ matrix.tfm }} "$PWD/pack" "$PWD/build"
       - uses: actions/upload-artifact@v4
         with: { name: "so-${{ matrix.app }}-${{ matrix.dotnet }}", path: out/armel/*.so }
       - uses: actions/download-artifact@v4
@@ -256,7 +262,7 @@ jobs:
         run: |
           net() { sudo timeout 200 chroot run /qemu-arm $TIZEN_NET/corerun -c $TIZEN_NET "$@"; }
           case ${{ matrix.app }} in
-            scene) net /app/SceneAbiTest.dll /app/$LIB; net /app/SceneLibTest.dll /app/$LIB --no-stress ;;
+            scene) net /app/SceneAbiTest.dll /app/$LIB 3; net /app/SceneLibTest.dll /app/$LIB --no-stress ;;
             kotlin) net /app/HelloAot.Harness.dll /app/$LIB /app/probes-jit.txt --no-stress ;;
             hello) net /app/HelloAot.Harness.dll /app/$LIB --boundary --no-stress ;;
           esac

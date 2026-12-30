@@ -3,6 +3,7 @@ using System.Globalization;
 using DotKtX.Compose.Tizen.Host;
 using DotKtX.Compose.Tizen.Player;
 using DotKtX.Compose.Tizen.TestScene;
+using Tizen.Applications;
 using Tizen.NUI;
 
 namespace DotKtX.Compose.Tizen;
@@ -11,6 +12,8 @@ internal sealed class Program : NUIApplication
 {
     private ComposeHost? _host;
     private PlayerBridge? _player;
+    private TextInput? _textInput;
+    private NativeScene? _native;
 
     protected override void OnCreate()
     {
@@ -20,7 +23,7 @@ internal sealed class Program : NUIApplication
         {
             if (key.Action == RemoteKeyAction.Up && (key.Key == RemoteKey.Back || key.Key == RemoteKey.Exit)) Exit();
             return true;
-        });
+        }, _textInput);
     }
 
     /// <summary>The scene library if the TPK ships one (the Kotlin UI, or native/stub), else the SkiaSharp test scene.</summary>
@@ -30,11 +33,13 @@ internal sealed class Program : NUIApplication
         {
             try
             {
-                var services = new SceneServices(_player = new PlayerBridge(() => TizenMediaBackend.ForWindow(Window.Default), Log.Warn), Exit);
+                var services = new SceneServices(_player = new PlayerBridge(() => TizenMediaBackend.ForWindow(Window.Default), Log.Warn), Exit,
+                    _textInput = new TextInput(() => new TizenTextField(Window.Default)));
                 var dirs = Current.DirectoryInfo;
-                var scene = new NativeScene(services, dirs.Data.TrimEnd('/'), dirs.Cache.TrimEnd('/'), CultureInfo.CurrentUICulture.Name);
+                var scene = new NativeScene(services, dirs.Data.TrimEnd('/'), dirs.Cache.TrimEnd('/'), CultureInfo.CurrentUICulture.Name, TizenDevice.Read());
                 services.PlayerStateChanged += scene.SetPlayerState;
-                return scene;
+                services.TextInputStateChanged += scene.SetTextInputState;
+                return _native = scene;
             }
             catch (Exception e)
             {
@@ -44,6 +49,25 @@ internal sealed class Program : NUIApplication
         var skiko = NativeLibraries.ProbeSkiko();
         Log.Info(skiko);
         return new SkiaTestScene(skiko);
+    }
+
+    // Before the window stops drawing: DALi only stops when the window itself is hidden.
+    protected override void OnPause()
+    {
+        _native?.AppEvent(AppEvent.Hidden);
+        base.OnPause();
+    }
+
+    protected override void OnResume()
+    {
+        base.OnResume();
+        _native?.AppEvent(AppEvent.Shown);
+    }
+
+    protected override void OnLowMemory(LowMemoryEventArgs e)
+    {
+        if (e.LowMemoryStatus is LowMemoryStatus.SoftWarning or LowMemoryStatus.HardWarning) _native?.AppEvent(AppEvent.LowMemory);
+        base.OnLowMemory(e);
     }
 
     protected override void OnTerminate()

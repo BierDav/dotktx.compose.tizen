@@ -7,13 +7,16 @@ namespace DotKtX.Compose.Tizen.Host;
 /// <summary>native/include/tvscene.h in C#, member for member. The header has the documentation and the rules.</summary>
 internal static unsafe partial class NativeSceneAbi
 {
-    public const uint Version = 2;
+    public const uint Version = 3;
 
     /// <summary>The oldest scene the host still runs.</summary>
     public const uint OldestVersion = 1;
 
     /// <summary>struct_size of a version 1 tvs_player_command.</summary>
     public const uint PlayerCommandSizeV1 = 40;
+
+    /// <summary>TVS_UTC_OFFSET_UNKNOWN.</summary>
+    public const int UtcOffsetUnknown = int.MinValue;
 
     private const string Library = "tvscene";
 
@@ -42,6 +45,30 @@ internal static unsafe partial class NativeSceneAbi
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct TextInput
+    {
+        public uint StructSize;
+        public int SessionId;
+        public int Revision;
+        public int Layout;
+        public int Action;
+        public int SelectionStart, SelectionEnd;
+        public uint Reserved;
+        public byte* Text;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TextInputState
+    {
+        public uint StructSize;
+        public int SessionId;
+        public int Revision;
+        public int Event;
+        public int SelectionStart, SelectionEnd;
+        public byte* Text;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct HostCallbacks
     {
         public uint StructSize;
@@ -52,6 +79,7 @@ internal static unsafe partial class NativeSceneAbi
         public delegate* unmanaged[Cdecl]<IntPtr, byte*, void> OpenBrowser;
         public delegate* unmanaged[Cdecl]<IntPtr, PlayerCommand*, void> PlayerCommand;
         public delegate* unmanaged[Cdecl]<IntPtr, VideoRect*, void> VideoRect;
+        public delegate* unmanaged[Cdecl]<IntPtr, TextInput*, void> TextInput;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -67,6 +95,11 @@ internal static unsafe partial class NativeSceneAbi
         public byte* DataDir;
         public byte* CacheDir;
         public byte* Locale;
+        public byte* DeviceName;
+        public byte* TimeZone;
+        public byte* StorageKey;
+        public int StorageKeySize;
+        public int UtcOffsetMinutes;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -143,6 +176,9 @@ internal static unsafe partial class NativeSceneAbi
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_frame(IntPtr scene, FrameParams* p);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_key_event_received(IntPtr scene, KeyEvent* e);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_player_state_changed(IntPtr scene, PlayerState* s);
+    // Only in a scene of version 3.
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_text_input_changed(IntPtr scene, TextInputState* s);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern int tvs_app_event(IntPtr scene, int type);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)] public static extern void tvs_dispose(IntPtr scene);
 #endif
 
@@ -151,8 +187,10 @@ internal static unsafe partial class NativeSceneAbi
     {
         Check<PlayerCommand>(56, 56);
         Check<VideoRect>(24, 24);
-        Check<HostCallbacks>(32, 56);
-        Check<InitParams>(44, 64);
+        Check<TextInput>(36, 40);
+        Check<TextInputState>(28, 32);
+        Check<HostCallbacks>(36, 64);
+        Check<InitParams>(64, 96);
         Check<ResizeParams>(16, 16);
         Check<FrameParams>(24, 24);
         Check<KeyEvent>(32, 32);
